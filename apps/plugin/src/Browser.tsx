@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
-import type { App } from 'siyuan'
+import { showMessage, type App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Group, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
 import { metadata } from './workspace'
@@ -12,6 +12,7 @@ import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, s
 import { Details, FileIcon, References } from './Details'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
+import { orderedSelection, resourceLinks } from './resourceLinks'
 
 const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText]] as const
 type Filters = FileFilters & UsageFilters
@@ -101,7 +102,8 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     })
   }, [assets, byPath, docs, indexedAt, search, filters, sort, asc])
   const files = useMemo(() => project(applied), [project, applied])
-  const selected = files.filter(file => selection.has(file.path)).map(file => ({
+  const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
+  const selected = orderedSelection(grouped, selection).map(file => ({
     ...byPath.get(file.path)!, detail: file.detail,
   }))
   const current = byPath.get([...selection].at(-1) || '')
@@ -119,7 +121,6 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     opening.current = request
     void openLocation(app, id, box, request.signal)
   }
-  const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
   const changed = useMemo(() => {
     if (applied === state.latest || (!search && mode !== 'document' && sort !== 'references' && !hasUsageFilters(filters))) return false
     return listChanged(grouped, groups(project(state.latest), mode, search))
@@ -162,6 +163,22 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
 
   function details(file: Asset) {
     setPopup({ kind: 'properties', file, x: 0, y: 0 })
+  }
+  async function copyLinks(targets: Asset[], inlineImages: boolean, clipboard?: DataTransfer) {
+    if (!targets.length) return
+    dismiss()
+    try {
+      const text = resourceLinks(targets, byPath, inlineImages)
+      if (!text) {
+        showMessage('资源路径已失效或存在歧义，未复制', 3000, 'error')
+        return
+      }
+      if (clipboard) clipboard.setData('text/plain', text)
+      else await navigator.clipboard.writeText(text)
+      showMessage(inlineImages ? '已复制 ' + targets.length + ' 个资源引用' : '已复制 Markdown 链接', 1500)
+    } catch {
+      showMessage('复制失败，请检查剪贴板权限', 3000, 'error')
+    }
   }
   async function activate(file: Asset) {
     opening.current?.abort()
@@ -283,6 +300,12 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
           }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
         </div>
         <div className="rows" ref={list} role="listbox" aria-multiselectable="true"
+          onCopy={event => {
+            if (!selected.length) return
+            event.preventDefault()
+            event.stopPropagation()
+            void copyLinks(selected, true, event.clipboardData)
+          }}
           onScroll={() => { if (!popup || popup.kind === 'preview' || popup.kind === 'folder' || popup.kind === 'menu') dismiss() }}>
           {!loading && grouped.map(group => renderGroup(group))}
           {!files.length && <p>{message || (assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
@@ -309,6 +332,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
       change={value => { apply(state.latest); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
     {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
+      copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [popup.file]}
       query={busy ? undefined : () => start('current', popup.file)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
@@ -408,8 +432,9 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, close, details, enter, leave, query }: {
+function FilePopup({ popup, close, details, enter, leave, query, copy, selection }: {
   popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void
+  copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
   enter: () => void; leave: () => void
 }) {
   const { kind, file } = popup
@@ -456,9 +481,11 @@ function FilePopup({ popup, close, details, enter, leave, query }: {
   return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
     role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
     {kind === 'menu' && <>
+      <button onClick={() => copy(selection, true)}>复制为资源引用<small>{selection.length > 1 ? selection.length + ' 项' : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>查询此文件的引用<Link2 /></button>
       <CopyField label="文件名" value={file.name} caption="复制文件名" />
       <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
+      <button onClick={() => copy([file], false)}>复制 Markdown 链接</button>
       <button onClick={() => details(file)}>属性<small>Alt+Enter</small></button>
     </>}
     {kind === 'properties' && <>

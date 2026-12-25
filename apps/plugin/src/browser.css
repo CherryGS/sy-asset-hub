@@ -92,7 +92,7 @@ main *::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, va
   font-size: 13px;
   color: var(--quiet);
 }
-.headings { flex: none; border-bottom: 1px solid var(--border); font-size: 12px; padding-block: 2px; }
+.headings { border-bottom: 1px solid var(--border); font-size: 12px; }
 .headings button { gap: 2px; }
 .headings svg { width: 13px; }
 .grid-row > :nth-child(n+3) { justify-content: end; text-align: right; }
@@ -146,6 +146,7 @@ aside {
 .grip { position: absolute; left: -3px; inset-block: 0; width: 6px; cursor: ew-resize; touch-action: none; }
 .grip:hover { background: var(--accent); }
 header { justify-content: space-between; padding: 3px 6px 3px 13px; border-bottom: 1px solid var(--border); }
+.headings, aside > header { flex: none; padding-block: 2px; }
 header button { color: var(--quiet); }
 .check-selected { margin-left: auto; font-size: 12px; color: var(--primary); }
 .usage-count small { font-size: 11px; }

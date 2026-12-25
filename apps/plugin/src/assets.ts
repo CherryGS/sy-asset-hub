@@ -35,7 +35,7 @@ export function safeSegment(name: string) {
   return !!name && name !== '.' && name !== '..' && !/[\\/\0:]/.test(name)
 }
 
-export function resolveHint(path: string, inventory: ReadonlySet<string>) {
+export function resolveHint(path: string, inventory: Pick<ReadonlySet<string>, 'has'>) {
   if (!path?.startsWith('assets/') || !path.split('/').every(safeSegment)) return
   const literal = inventory.has(path)
   if (!path.includes('%')) return literal ? path : undefined
