@@ -76,9 +76,10 @@ describe('shared browsing results', () => {
     expect(retainSelection(search(), remaining)).toEqual(new Set([path]))
   })
 
-  it('keeps missing index hints last instead of sorting them as zero', () => {
+  it('keeps unknown reference counts after verified zeros in either direction', () => {
     for (const asc of [true, false]) {
-      expect(results(assets, '', noFilters, 'documents', asc)[0].path).toBe(path)
+      const sorted = results(assets, '', noFilters, 'references', asc, file => file.path === path ? 0 : undefined)
+      expect(sorted[0].path).toBe(path)
     }
   })
 })

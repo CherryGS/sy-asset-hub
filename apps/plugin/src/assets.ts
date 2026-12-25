@@ -105,7 +105,7 @@ export function catalog(files: FileInfo[], hints: Hint[], databases: Database[] 
   return [...byPath.values()]
 }
 
-export type SortKey = 'label' | 'ext' | 'updated' | 'size' | 'documents'
+export type SortKey = 'label' | 'ext' | 'updated' | 'size' | 'references'
 export type Mode = 'flat' | 'folder' | 'document'
 const collator = new Intl.Collator('zh-CN', { numeric: true })
 
@@ -158,7 +158,8 @@ export function filterRanges(filters: Filters) {
   return { min, max, start, end, sizeError, dateError }
 }
 
-export function results(assets: Asset[], search: string, filters: Filters, key: SortKey, ascending: boolean) {
+export function results(assets: Asset[], search: string, filters: Filters, key: SortKey, ascending: boolean,
+  count: (file: Asset) => number | undefined = () => undefined) {
   const query = search.toLowerCase()
   const { types, recursive, minimum, maximum, from, through, unknownSize, unknownDate } = filters
   const folder = folderPath(filters.folder)
@@ -191,8 +192,8 @@ export function results(assets: Asset[], search: string, filters: Filters, key: 
     }
     return { ...file, detail }
   }).sort((left, right) => {
-    const a = key === 'documents' ? left.documents.size || undefined : left[key]
-    const b = key === 'documents' ? right.documents.size || undefined : right[key]
+    const a = key === 'references' ? count(left) : left[key]
+    const b = key === 'references' ? count(right) : right[key]
     if (a == null || b == null) return Number(a == null) - Number(b == null)
     const diff = typeof a === 'number' ? a - Number(b) : collator.compare(a, String(b))
     return (ascending ? diff : -diff) || collator.compare(left.path, right.path)

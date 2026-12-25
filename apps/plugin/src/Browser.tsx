@@ -1,17 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import type { App } from 'siyuan'
 import { filterRanges, groups, noFilters, results, retainSelection, units, type Asset, type Filters, type Group, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
 import { metadata } from './workspace'
-import { openFile } from './navigation'
+import { openFile, openLocation } from './navigation'
+import { CheckMenu, CheckProgress, CheckSummary } from './Lookup'
+import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, summaryLabel } from './observations'
+import type { UsageScope, UsageService } from './usage'
 import { Details, FileIcon, References } from './Details'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 
 const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText]] as const
-const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['documents', '关联文档']]
-type Popup = { kind: 'filters' } | { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
+const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['references', '引用']]
+type FileOverlay = { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
+type FolderOverlay = { kind: 'folder'; path: string; x: number; y: number }
+type Popup = { kind: 'filters' | 'check' | 'summary' } | FileOverlay | FolderOverlay
 
 function toggle<T>(values: ReadonlySet<T>, key: T) {
   const next = new Set(values)
@@ -32,8 +37,16 @@ function readPane() {
   return { open: true, width: 262 }
 }
 
-export function Browser({ app, title }: { app: App; title: string }) {
-  const { assets, message, indexMessage, loading, waiting, refresh, reload } = useWorkspace()
+export function Browser({ app, title, usage }: { app: App; title: string; usage: UsageService }) {
+  const { assets, message, indexMessage, loading, waiting, refresh, reload, databases, partial } = useWorkspace()
+  const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
+  const [applied, apply] = useState(state.latest)
+  const busy = checking(state)
+  const docs = useMemo(() => documentIndex(assets, databases), [assets, databases])
+  const byDatabase = useMemo(() => new Map(databases?.map(db => [db.id, db])), [databases])
+  const byPath = useMemo(() => new Map(assets.map(file => [file.path, file])), [assets])
+  const pending = useMemo(() => new Set(busy ? state.paths : []), [busy, state.paths])
+  if (state.status === 'idle' && applied !== state.latest) apply(state.latest)
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState(noFilters)
   const filterCount = filters.types.size + [
@@ -70,9 +83,32 @@ export function Browser({ app, title }: { app: App; title: string }) {
   const list = useRef<HTMLDivElement>(null)
   const timer = useRef<number>(0)
   const opening = useRef<AbortController | null>(null)
-  const files = useMemo(() => results(assets, search, filters, sort, asc), [assets, search, filters, sort, asc])
-  const selected = files.filter(file => selection.has(file.path))
+  const project = useMemo(() => (data: typeof applied) => results(forBrowsing(assets, data, docs), search, filters, sort, asc,
+    file => knownCount(data.get(file.path))), [assets, docs, search, filters, sort, asc])
+  const files = useMemo(() => project(applied), [project, applied])
+  const selected = files.filter(file => selection.has(file.path)).map(file => ({
+    ...byPath.get(file.path)!, detail: file.detail,
+  }))
+  const current = byPath.get([...selection].at(-1) || '')
+  const currentFile = current && selected.find(file => file.path === current.path)
+  function start(scope: UsageScope, target = currentFile) {
+    dismiss()
+    if (busy) return
+    const targets = scope === 'all' ? assets : scope === 'selected' ? selected : target ? [target] : []
+    if (scope === 'current' && target && !selection.has(target.path)) setSelection(new Set([target.path]))
+    void usage.start(scope, targets.map(file => file.path), partial, [...byPath.keys()])
+  }
+  function jump(id: string, box: string) {
+    opening.current?.abort()
+    const request = new AbortController()
+    opening.current = request
+    void openLocation(app, id, box, request.signal)
+  }
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
+  const changed = useMemo(() => {
+    if (applied === state.latest || (!search && mode !== 'document' && sort !== 'references')) return false
+    return listChanged(grouped, groups(project(state.latest), mode, search))
+  }, [applied, state.latest, project, grouped, mode, search, sort])
   const counted = selected.length ? selected : files
   const total = counted.length && counted.every(file => file.size != null)
     ? bytes(counted.reduce((sum, file) => sum + file.size!, 0)) : ''
@@ -95,7 +131,7 @@ export function Browser({ app, title }: { app: App; title: string }) {
   useEffect(() => {
     const doc = root.current!.ownerDocument
     function outside(event: PointerEvent) {
-      if (!event.composedPath().some(el => el instanceof Element && el.matches('.popup,.filter-toggle'))) dismiss()
+      if (!event.composedPath().some(el => el instanceof Element && el.matches('.popup,.filter-toggle,.query-toggle'))) dismiss()
     }
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape') dismiss()
@@ -140,21 +176,30 @@ export function Browser({ app, title }: { app: App; title: string }) {
     timer.current = window.setTimeout(() => setPopup(current => current?.kind === 'preview' ? undefined : current), 220)
   }
 
+  function contextMenu(event: MouseEvent, target: { kind: 'folder'; path: string } | { kind: 'menu'; file: Asset }) {
+    event.preventDefault()
+    event.stopPropagation()
+    window.clearTimeout(timer.current)
+    const rect = root.current!.getBoundingClientRect()
+    const row = event.currentTarget.getBoundingClientRect()
+    const keyboard = !event.clientX && !event.clientY
+    setPopup({ ...target, x: (keyboard ? row.left + 24 : event.clientX) - rect.left,
+      y: (keyboard ? row.bottom : event.clientY) - rect.top })
+  }
+
   function renderGroup(group: Group, depth = 0): React.ReactNode {
     const GroupIcon = mode === 'folder' ? Folder : FileText
     const closed = collapsed.has(group.key)
     const documentGroup = mode === 'document'
     const split = documentGroup ? group.title.lastIndexOf('/') : -1
     return <div key={group.key} className={documentGroup ? 'document-group' : undefined}>
-      {group.key && <div className="group-line">
-        <button className="group-heading" aria-expanded={!closed} title={documentGroup ? group.title : group.key}
+      {group.key && <button className="group-heading" aria-expanded={!closed} title={documentGroup ? group.title : group.key}
+          onContextMenu={documentGroup ? undefined : event => contextMenu(event, { kind: 'folder', path: group.key })}
           style={{ paddingLeft: 10 + Math.min(depth * 16, 80) }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
           <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
           {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
           <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
-        </button>
-        {!documentGroup && <CopyField label="目录路径" value={group.key} caption="" />}
-      </div>}
+        </button>}
       {!closed && group.children?.map(child => renderGroup(child, depth + 1))}
       {!closed && group.files.map(file => <div className="grid-row asset" key={file.path} role="option"
         aria-selected={selection.has(file.path)} tabIndex={0}
@@ -172,12 +217,7 @@ export function Browser({ app, title }: { app: App; title: string }) {
             else void activate(file)
           }
         }}
-        onContextMenu={event => {
-          event.preventDefault()
-          event.stopPropagation()
-          const rect = root.current!.getBoundingClientRect()
-          setPopup({ kind: 'menu', file, x: event.clientX - rect.left, y: event.clientY - rect.top })
-        }}>
+        onContextMenu={event => contextMenu(event, { kind: 'menu', file })}>
         <div className="filename" style={{ paddingLeft: documentGroup ? 48 : 10 + Math.min(80, depth * 16 + (group.key ? 20 : 0)) }}>
           <span className="file-icon" onMouseEnter={event => preview(file, event)} onMouseLeave={leave}>
             <FileIcon file={file} />
@@ -185,7 +225,10 @@ export function Browser({ app, title }: { app: App; title: string }) {
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
         </div>
         <div>{file.ext || '—'}</div><div>{bytes(file.size)}</div><div>{date(file.updated)}</div>
-        <div title="已知关联文档数，含数据库嵌入位置，尚未完整查询">{file.documents.size || '—'}</div>
+        <div title={checkDescription(state.latest.get(file.path))} className="usage-count">
+          {pending.has(file.path) && '… '}{state.latest.get(file.path)?.historical && <small>历史 </small>}
+          {displayCount(state.latest.get(file.path))}
+        </div>
       </div>)}
     </div>
   }
@@ -195,37 +238,55 @@ export function Browser({ app, title }: { app: App; title: string }) {
       {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
         aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{label}</span></button>)}
       <div className="search"><Search /><input type="text" aria-label="搜索文件或文档" placeholder="搜索文件或文档" value={search}
-        onChange={event => setSearch(event.target.value)} />
-        {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => setSearch('')}><X /></button>}
+        onChange={event => { apply(state.latest); setSearch(event.target.value) }} />
+        {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => { apply(state.latest); setSearch('') }}><X /></button>}
       </div>
       <button className="filter-toggle" title="筛选" aria-label="筛选" aria-pressed={!!filterCount || popup?.kind === 'filters'}
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
         <SlidersHorizontal />{filterCount || null}</button>
-      <button title="刷新" aria-label="刷新" onClick={reload}><RefreshCw /></button>
+      <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state.latest); reload() }}><RefreshCw /></button>
+      <button className="query-toggle" title="查询引用" aria-label="查询引用范围" aria-expanded={popup?.kind === 'check'}
+        onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>查询引用</span></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
     <div className="body">
       <div className="table">
         <div className="grid-row headings">
-          {columns.map(([key, label]) => <button key={key} onClick={() => {
+          {columns.map(([key, label]) => <button key={key}
+            title={key === 'references' ? '直接引用数。≥ 表示未查全，— 表示尚无确定计数。悬停数字查看时间。' : undefined}
+            onClick={() => {
+            apply(state.latest)
             setAsc(key === sort ? !asc : key === 'label' || key === 'ext')
             setSort(key)
           }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
         </div>
         <div className="rows" ref={list} role="listbox" aria-multiselectable="true"
-          onScroll={() => { if (!popup || popup.kind === 'preview') dismiss() }}>
+          onScroll={() => { if (!popup || popup.kind === 'preview' || popup.kind === 'folder' || popup.kind === 'menu') dismiss() }}>
           {!loading && grouped.map(group => renderGroup(group))}
           {!files.length && <p>{message || (assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
         </div>
       </div>
-      {showPane && <References files={selected} app={app} status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
+      {showPane && <References files={selected} context={{ state, docs, databases: byDatabase, jump }}
+        query={() => start(selected.length === 1 ? 'current' : 'selected', selected[0])}
+        status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
     <footer><span>{files.length} 个文件{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
       {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
-      {message && <span>{message}</span>}<span title={indexMessage}>{indexMessage || '索引及数据库线索 · 尚未完整查询'}</span></footer>
-    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} change={setFilters} />}
-    {popup && popup.kind !== 'filters' && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
+      {message && <span>{message}</span>}
+      {changed && <button className="reapply" onClick={() => apply(state.latest)}>查询结果已更新，点击重新筛选</button>}
+      {busy ? <CheckProgress state={state} cancel={usage.cancel} />
+        : state.scope ? <button className="query-toggle result-summary" title="查看查询详情"
+          onClick={() => setPopup(popup?.kind === 'summary' ? undefined : { kind: 'summary' })}>{summaryLabel(state)}</button>
+          : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
+    </footer>
+    {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={assets.length}
+      partial={partial} start={start} cancel={usage.cancel} />}
+    {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}
+    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} change={value => { apply(state.latest); setFilters(value) }} />}
+    {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
+    {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
+      query={busy ? undefined : () => start('current', popup.file)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
 }
@@ -285,14 +346,20 @@ function FilterPanel({ assets, filters, change }: { assets: Asset[]; filters: Fi
       onChange={e => change({ ...filters, folder: e.target.value })} />
   </div>
 }
-function FilePopup({ popup, close, details, enter, leave }: {
-  popup: Exclude<Popup, { kind: 'filters' }>; close: () => void; details: (file: Asset) => void
+function FolderMenu({ popup }: { popup: FolderOverlay }) {
+  const { panel } = usePopupPosition(popup)
+  return <div ref={panel} className="popup menu">
+    <CopyField label="目录路径" value={popup.path} caption="复制目录路径" />
+  </div>
+}
+
+function FilePopup({ popup, close, details, enter, leave, query }: {
+  popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void
   enter: () => void; leave: () => void
 }) {
-  const { kind, x, y, file } = popup
+  const { kind, file } = popup
   const [info, setInfo] = useState(file)
-  const panel = useRef<HTMLDivElement>(null)
-  const position = useRef<{ left: number; top: number } | null>(null)
+  const { panel, position } = usePopupPosition(popup)
   const drag = useRef<AbortController | null>(null)
   useEffect(() => () => drag.current?.abort(), [])
 
@@ -323,6 +390,35 @@ function FilePopup({ popup, close, details, enter, leave }: {
     doc.addEventListener('pointercancel', track, options)
     doc.defaultView?.addEventListener('blur', () => gesture.abort(), { signal: gesture.signal })
   }
+  useEffect(() => {
+    if (file.size != null || kind === 'menu') return
+    const request = new AbortController()
+    metadata(file, request.signal).then(data => {
+      if (!request.signal.aborted) setInfo({ ...file, ...data })
+    }).catch(() => {})
+    return () => request.abort()
+  }, [file, kind])
+  return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
+    role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
+    {kind === 'menu' && <>
+      <button disabled={!query} onClick={query}>查询此文件的引用<Link2 /></button>
+      <CopyField label="文件名" value={file.name} caption="复制文件名" />
+      <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
+      <button onClick={() => details(file)}>属性<small>Alt+Enter</small></button>
+    </>}
+    {kind === 'properties' && <>
+      <header onPointerDown={startDrag}>
+        属性<button aria-label="关闭属性" onClick={close}><X /></button>
+      </header>
+      <div className="property-body"><Details file={info} hover={false} /></div>
+    </>}
+    {kind === 'preview' && <Details file={info} hover />}
+  </div>
+}
+
+function usePopupPosition({ kind, x, y }: FileOverlay | FolderOverlay) {
+  const panel = useRef<HTMLDivElement>(null)
+  const position = useRef<{ left: number; top: number } | null>(null)
   useLayoutEffect(() => {
     const dialog = panel.current!
     const bounds = dialog.parentElement!
@@ -338,29 +434,7 @@ function FilePopup({ popup, close, details, enter, leave }: {
     observer.observe(bounds)
     return () => observer.disconnect()
   }, [kind, x, y])
-  useEffect(() => {
-    if (file.size != null || kind === 'menu') return
-    const request = new AbortController()
-    metadata(file, request.signal).then(data => {
-      if (!request.signal.aborted) setInfo({ ...file, ...data })
-    }).catch(() => {})
-    return () => request.abort()
-  }, [file, kind])
-  return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
-    role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
-    {kind === 'menu' && <>
-      <CopyField label="文件名" value={file.name} caption="复制文件名" />
-      <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
-      <button onClick={() => details(file)}>属性<small>Alt+Enter</small></button>
-    </>}
-    {kind === 'properties' && <>
-      <header onPointerDown={startDrag}>
-        属性<button aria-label="关闭属性" onClick={close}><X /></button>
-      </header>
-      <div className="property-body"><Details file={info} hover={false} /></div>
-    </>}
-    {kind === 'preview' && <Details file={info} hover />}
-  </div>
+  return { panel, position }
 }
 
 function placePopup(dialog: HTMLElement, x: number, y: number) {

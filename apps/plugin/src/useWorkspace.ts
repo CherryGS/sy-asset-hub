@@ -54,5 +54,6 @@ export function useWorkspace() {
     !index ? '正在读取索引…' : index.partial ? '资源索引读取不完整' : '',
     !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
   ].filter(Boolean).join(' · ')
-  return { assets, loading, waiting, message, indexMessage, reload, refresh }
+  const partial = typeof listing === 'string' || listing.partial
+  return { assets, loading, waiting, partial, databases: databases?.items, message, indexMessage, reload, refresh }
 }

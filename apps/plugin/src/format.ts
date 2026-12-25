@@ -1,3 +1,10 @@
+import type { Hint } from './assets'
+
+export function excerptText(hint: Hint) {
+  const text = hint.excerpt?.trim()
+  return text?.endsWith(' ' + hint.path) ? text.slice(0, -hint.path.length).trimEnd() : text
+}
+
 export function bytes(value?: number) {
   if (value == null) return '—'
   const unit = Math.min(4, Math.floor(Math.log(Math.max(value, 1)) / Math.log(1024)))

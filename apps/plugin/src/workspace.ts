@@ -2,6 +2,7 @@ import type { APIPOSTRoutes } from 'siyuan'
 import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
 
 type Route = '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
+  | '/api/notebook/openNotebook' | '/api/block/getBlockInfo'
 
 async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['request'], signal: AbortSignal) {
   const res = await fetch(route, {
@@ -11,6 +12,15 @@ async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['request']
   const result = await res.json() as APIPOSTRoutes[P]['response']
   if (result.code !== 0) throw new Error(result.msg)
   return result.data as Extract<APIPOSTRoutes[P]['response'], { code: 0 }>['data']
+}
+
+export function openNotebook(notebook: string, signal: AbortSignal) {
+  return post('/api/notebook/openNotebook', { notebook }, signal)
+}
+
+export async function locateBlock(id: string, notebook: string, signal: AbortSignal) {
+  const block = await post('/api/block/getBlockInfo', { id, notebook }, signal)
+  return block?.box === notebook
 }
 
 export async function inventory(signal: AbortSignal) {

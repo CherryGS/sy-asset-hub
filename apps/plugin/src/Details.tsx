@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronRight, Database, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
-import type { App } from 'siyuan'
+import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
 import type { Asset } from './assets'
 import { canPreview, imageBlob } from './workspace'
-import { openLocation } from './navigation'
-import { bytes, date } from './format'
+import { DatabaseRow, DocumentLinks, Findings, type LookupContext } from './Lookup'
+import { checkDescription, checking, displayCount } from './observations'
+import { bytes, date, excerptText } from './format'
 import { CopyField } from './CopyField'
 
 const icons: Record<string, typeof File> = {
@@ -63,66 +63,57 @@ export function Details({ file, hover }: { file: Asset; hover: boolean }) {
   </>
 }
 
-function ReferenceList({ file, app, status }: { file: Asset; app: App; status: string }) {
-  const databaseCount = file.databases.reduce((total, db) => total + db.values.length, 0)
-  if (!file.documents.size && !databaseCount) return status ? null : <p>暂未找到引用线索</p>
+function ReferenceList({ file, jump, status }: { file: Asset; jump: LookupContext['jump']; status: string }) {
   return <>
-    {databaseCount > 0 && <section>
-      <h3>数据库引用<small>{databaseCount} 处</small></h3>
-      {file.databases.map(db => {
-        const fields = new Map<string, { name: string; count: number }>()
-        for (const value of db.values) {
-          const key = value.id.split('/')[0]
-          fields.set(key, { name: value.field, count: (fields.get(key)?.count ?? 0) + 1 })
-        }
-        return <div className="reference-source" key={db.id}>
-          <Database />
-          <div>
-            <strong title={db.id}>{db.name}</strong>
-            {[...fields].map(([id, field]) => <div key={id} title={id}>
-              <small>字段　</small>{field.name}{field.count > 1 && <small> · {field.count} 处</small>}
-            </div>)}
-          </div>
-        </div>
-      })}
-    </section>}
-    {file.documents.size > 0 && <section>
-      <h3>关联文档<small>{file.documents.size} 篇</small></h3>
-      {[...file.documents].map(([id, hints]) => {
-        const doc = hints[0]
-        const path = doc.hpath || ''
-        const split = path.lastIndexOf('/')
-        const title = doc.title || path.slice(split + 1) || id
-        const heading = <span className="reference-source">
-          <FileText />
-          <span>
-            <strong>{title}</strong>
-            {split > 0 && <small>{path.slice(0, split)}</small>}
-          </span>
-        </span>
-        const multiple = hints.length > 1
-        return <div className="reference-document" key={id}>
-          {multiple && heading}
-          {hints.map((hint, i) => {
-            const embedding = 'database' in hint
-            const label = embedding ? '嵌入数据库 · ' + hint.database
-              : hint.excerpt?.trim() || (multiple ? '查看位置 ' + (i + 1) : '查看引用位置')
-            return <button key={(embedding ? 'av-' : '') + hint.block_id}
-              title={`在思源中打开 ${path || title}\n${label}\n${hint.block_id}`}
-              onClick={() => void openLocation(app, hint.block_id)}>
-              {!multiple && heading}
-              <span className="reference-target"><span>{label}</span><ArrowUpRight /></span>
-            </button>
-          })}
-        </div>
-      })}
-    </section>}
+    {!status && !file.documents.size && !file.databases.length && <p>暂未找到引用线索</p>}
+    {file.databases.map(db => {
+      const fields = new Map<string, { name: string; count: number }>()
+      for (const value of db.values) {
+        const key = value.id.split('/')[0]
+        fields.set(key, { name: value.field, count: (fields.get(key)?.count ?? 0) + 1 })
+      }
+      const names = [...fields.values()].map(field => field.name + (field.count > 1 ? ' × ' + field.count : ''))
+      return <DatabaseRow key={db.id} name={db.name} detail={'字段 · ' + names.join('、')} title={db.id} />
+    })}
+    {[...file.documents].map(([id, hints]) => {
+      const doc = hints[0]
+      const path = doc.hpath || ''
+      const split = path.lastIndexOf('/')
+      const links = hints.map(hint => 'database' in hint
+        ? { target: hint.block_id, kind: '嵌入位置', excerpt: '数据库 · ' + hint.database }
+        : { target: hint.block_id, kind: '线索', excerpt: excerptText(hint) })
+      return <DocumentLinks key={id} links={links}
+        name={doc.title || path.slice(split + 1) || id} path={split > 0 ? path.slice(0, split) : ''}
+        open={target => jump(target, doc.box)} />
+    })}
+    <p>快速线索可能遗漏已关闭的笔记本。{file.databases.length > 0 && '嵌入视图可能隐藏该字段。'}</p>
   </>
 }
 
-export function References({ files, app, status, width, resize, close }: {
-  files: Asset[]; app: App; status: string; width: number; resize: (n: number) => void; close: () => void
+function FileReferences({ file, context, status }: { file: Asset; context: LookupContext; status: string }) {
+  const [source, setSource] = useState<'latest' | 'previous' | 'quick'>('latest')
+  const result = context.state.latest.get(file.path)
+  const previous = context.state.previous.get(file.path)
+  const observation = source === 'previous' ? previous : source === 'latest' ? result : undefined
+  return <>
+    {result ? <div className="sources" role="group" aria-label="引用来源">
+      <button aria-pressed={source === 'latest'} onClick={() => setSource('latest')}>
+        {result.historical ? '历史记录' : '本次查询'}
+      </button>
+      {previous && <button title={date(previous.time)} aria-pressed={source === 'previous'}
+        onClick={() => setSource('previous')}>上次记录</button>}
+      <button aria-pressed={source === 'quick'} onClick={() => setSource('quick')}>快速线索</button>
+    </div> : <div className="coverage">快速线索 · 尚未完整查询</div>}
+    {observation ? <Findings context={context} file={file} observation={observation} />
+      : <ReferenceList file={file} jump={context.jump} status={status} />}
+  </>
+}
+
+export function References({ files, context, query, status, width, resize, close }: {
+  files: Asset[]; context: LookupContext; query: () => void; status: string; width: number; resize: (n: number) => void; close: () => void
 }) {
+  const { state } = context
+  const pending = new Set(checking(state) ? state.paths : [])
   return <aside style={{ width }}>
     <div className="grip" onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={event => {
@@ -131,17 +122,27 @@ export function References({ files, app, status, width, resize, close }: {
           resize(Math.max(200, Math.min(bounds.width * (bounds.width < 525 ? 0.85 : 0.45), bounds.right - event.clientX)))
         }
       }} />
-    <header>引用线索<button aria-label="收起引用" onClick={close}><X /></button></header>
-    <div className="locations">
+    <header>引用
+      <button className="check-selected" title={files.length ? '完整查询选中的 ' + files.length + ' 个文件' : '请先选择文件'}
+        disabled={!files.length || checking(state)} onClick={query}>查询引用</button>
+      <button aria-label="收起引用" onClick={close}><X /></button>
+    </header>
+    <div className="locations" key={files.length === 1 ? files[0].path : 'selection'}>
       {!files.length && <p>选择文件，查看关联文档和数据库引用</p>}
       {!!files.length && status && <p>{status}</p>}
       {files.map(file => {
-        const content = <ReferenceList file={file} app={app} status={status} />
+        const result = state.latest.get(file.path)
+        const content = <>
+          {pending.has(file.path) && <p>正在查询，原有结果仅供参考。</p>}
+          <FileReferences key={result?.time} file={file} context={context} status={status} />
+        </>
         return files.length > 1
           ? <details key={file.path}>
               <summary title={file.path}>
                 <ChevronRight /><span>{file.label}{file.detail && <small>{file.detail}</small>}</span>
-                <small>{file.documents.size || '—'} 篇</small>
+                <small title={checkDescription(result)}>{pending.has(file.path) ? '查询中'
+                  : result ? (result.historical ? '历史 · ' : '') + (result.complete ? '已查全 ' : '未查全 ') + displayCount(result)
+                    : '未查询'}</small>
               </summary>
               {content}
             </details>
@@ -153,10 +154,6 @@ export function References({ files, app, status, width, resize, close }: {
               {content}
             </div>
       })}
-      {!!files.length && <p className="reference-note">
-        仅显示索引和关联数据库中的线索，可能遗漏已关闭的笔记本。
-        {files.some(file => file.databases.length > 0) && '嵌入的视图可能隐藏该字段。'}
-      </p>}
     </div>
   </aside>
 }

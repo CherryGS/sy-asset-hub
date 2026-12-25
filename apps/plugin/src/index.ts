@@ -1,18 +1,21 @@
-import { openTab, Plugin } from 'siyuan'
+import { openTab, Plugin, showMessage } from 'siyuan'
 import { mountTab } from './tab'
+import { UsageService } from './usage'
 
 const tabType = 'asset-hub'
 
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, () => void>()
+  private usage?: UsageService
 
   onload() {
     const { tabs, displayName, app } = this
+    const usage = this.usage = new UsageService()
     this.addTab({
       type: tabType,
       init() {
         tabs.get(this.element)?.()
-        tabs.set(this.element, mountTab(this.element, displayName, app))
+        tabs.set(this.element, mountTab(this.element, displayName, app, usage))
       },
       destroy() {
         tabs.get(this.element)?.()
@@ -20,6 +23,18 @@ export default class AssetHubPlugin extends Plugin {
       },
     })
 
+    this.addCommand({
+      langKey: 'cancelAssetUsage',
+      langText: '取消资源引用查询',
+      callback: () => {
+        if (usage.getSnapshot().status === 'running') {
+          usage.cancel()
+          showMessage('正在取消资源引用查询…')
+        } else {
+          showMessage('当前没有可取消的资源引用查询')
+        }
+      },
+    })
     this.addCommand({
       langKey: 'openAssetHub',
       langText: displayName,
@@ -33,6 +48,8 @@ export default class AssetHubPlugin extends Plugin {
   }
 
   onunload() {
+    this.usage?.dispose()
+    this.usage = undefined
     for (const unmount of this.tabs.values()) unmount()
     this.tabs.clear()
   }
