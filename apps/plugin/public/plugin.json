@@ -1,0 +1,10 @@
+{
+  "name": "sy-asset-hub",
+  "version": "0.0.0",
+  "minAppVersion": "3.8.5",
+  "backends": ["all"],
+  "frontends": ["desktop", "desktop-window", "browser-desktop"],
+  "disabledInPublish": true,
+  "displayName": { "default": "Asset Hub" },
+  "description": { "default": "A workspace for SiYuan assets." }
+}
