@@ -113,10 +113,63 @@ function matchesDoc(hint: BlockLocation, query: string) {
   return [hint.title, hint.hpath].some(value => value?.toLowerCase().includes(query))
 }
 
-export function results(assets: Asset[], search: string, filters: Set<string>, key: SortKey, ascending: boolean) {
+export const units = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }
+export type Filters = {
+  types: ReadonlySet<string>
+  folder: string
+  recursive: boolean
+  minimum: string
+  maximum: string
+  unit: keyof typeof units
+  from: string
+  through: string
+  unknownSize: boolean
+  unknownDate: boolean
+}
+
+export const noFilters: Filters = {
+  types: new Set(), folder: '', recursive: true,
+  minimum: '', maximum: '', unit: 'KB', from: '', through: '', unknownSize: false, unknownDate: false,
+}
+
+export function folderPath(input: string) {
+  if (!input) return ''
+  const path = input.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '')
+    .replace(/^data\/(?=assets(?:\/|$))/, '')
+  if (!path) return 'assets'
+  return path === 'assets' || path.startsWith('assets/') ? path : 'assets/' + path
+}
+
+function localMidnight(date: string, following = false) {
+  const value = new Date(date + 'T00:00:00')
+  if (following) value.setDate(value.getDate() + 1)
+  return value.getTime()
+}
+
+export function filterRanges(filters: Filters) {
+  const { minimum, maximum, unit, from, through } = filters
+  const min = minimum ? Number(minimum) * units[unit] : 0
+  const max = maximum ? Number(maximum) * units[unit] : Infinity
+  const start = from ? localMidnight(from) : -Infinity
+  const end = through ? localMidnight(through, true) : Infinity
+  const sizeError = min < 0 || max < 0 || (minimum && !Number.isFinite(min)) || (maximum && !Number.isFinite(max))
+    ? '请输入非负数字' : min > max ? '最小值不能大于最大值' : ''
+  const dateError = start >= end ? '开始日期不能晚于结束日期' : ''
+  return { min, max, start, end, sizeError, dateError }
+}
+
+export function results(assets: Asset[], search: string, filters: Filters, key: SortKey, ascending: boolean) {
   const query = search.toLowerCase()
+  const { types, recursive, minimum, maximum, from, through, unknownSize, unknownDate } = filters
+  const folder = folderPath(filters.folder)
+  const { min, max, start, end, sizeError, dateError } = filterRanges(filters)
   const matches = assets.filter(file => {
-    if (filters.size && !filters.has(file.category) && !filters.has('.' + file.ext)) return false
+    if (types.size && !types.has(file.category) && !types.has('.' + file.ext)) return false
+    if (folder && file.folder !== folder && !(recursive && file.folder.startsWith(folder + '/'))) return false
+    if (unknownSize && file.size != null) return false
+    if ((minimum || maximum) && !sizeError && (file.size == null || file.size < min || file.size > max)) return false
+    if (unknownDate && file.updated != null) return false
+    if ((from || through) && !dateError && (file.updated == null || file.updated < start || file.updated >= end)) return false
     return file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)
       || [...file.documents.values()].some(([doc]) => matchesDoc(doc, query))
   })

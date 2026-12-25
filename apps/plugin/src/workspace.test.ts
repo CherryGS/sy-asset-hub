@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { catalog, groups, results } from './assets'
+import { catalog, groups, noFilters, results } from './assets'
 import { canPreview, indexedDatabases, indexedLocations, inventory, metadata } from './workspace'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -35,7 +35,7 @@ it('keeps separate cells once per file and navigable embeddings across documents
   ] }])
   expect(files[0].documents.get('周报')?.map(block => block.block_id)).toEqual(['a', 'b'])
   expect(files[0].documents.size).toBe(2)
-  const matches = results(files, '资料/日志', new Set(), 'label', true)
+  const matches = results(files, '资料/日志', noFilters, 'label', true)
   expect(groups(matches, 'document', '资料/日志').map(group => group.key)).toEqual(['日志'])
 })
 

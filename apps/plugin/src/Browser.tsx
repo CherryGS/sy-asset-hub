@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import type { App } from 'siyuan'
-import { groups, results, retainSelection, type Asset, type Group, type Mode, type SortKey } from './assets'
+import { filterRanges, groups, noFilters, results, retainSelection, units, type Asset, type Filters, type Group, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
 import { metadata } from './workspace'
 import { openFile } from './navigation'
@@ -13,28 +13,58 @@ const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['doc
 const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['documents', '关联文档']]
 type Popup = { kind: 'filters' } | { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
 
-function toggle<T>(values: Set<T>, key: T) {
+function toggle<T>(values: ReadonlySet<T>, key: T) {
   const next = new Set(values)
   if (next.has(key)) next.delete(key)
   else next.add(key)
   return next
 }
 
+const paneKey = 'sy-asset-hub:reference-pane'
+
+function readPane() {
+  try {
+    const value = JSON.parse(localStorage.getItem(paneKey) || 'null')
+    if (typeof value?.open === 'boolean' && Number.isFinite(value.width) && value.width >= 200) {
+      return { open: value.open as boolean, width: value.width as number }
+    }
+  } catch { /* Storage may be unavailable in the host. */ }
+  return { open: true, width: 262 }
+}
+
 export function Browser({ app, title }: { app: App; title: string }) {
   const { assets, message, indexMessage, loading, waiting, refresh, reload } = useWorkspace()
   const [search, setSearch] = useState('')
-  const [filters, setFilters] = useState(new Set<string>())
+  const [filters, setFilters] = useState(noFilters)
+  const filterCount = filters.types.size + [
+    filters.minimum || filters.maximum || filters.unknownSize, filters.from || filters.through || filters.unknownDate, filters.folder,
+  ].filter(Boolean).length
+  const { sizeError, dateError } = filterRanges(filters)
   const [mode, setMode] = useState<Mode>('flat')
   const [collapsed, setCollapsed] = useState(new Set<string>())
   const [sort, setSort] = useState<SortKey>('updated')
   const [asc, setAsc] = useState(false)
   const [selection, setSelection] = useState(new Set<string>())
-  const [pane, setPane] = useState(true)
+  const [pane, setPane] = useState(readPane)
   const [narrow, setNarrow] = useState(false)
   const [overlay, setOverlay] = useState(false)
-  const showPane = narrow ? overlay : pane
-  const togglePane = narrow ? setOverlay : setPane
-  const [width, setWidth] = useState(262)
+  const [overlayWidth, setOverlayWidth] = useState<number>()
+  const showPane = narrow ? overlay : pane.open
+  const togglePane = (open: boolean) => narrow ? setOverlay(open) : setPane({ ...pane, open })
+  const resize = (width: number) => narrow ? setOverlayWidth(width) : setPane({ ...pane, width })
+  useEffect(() => {
+    function save() {
+      try {
+        localStorage.setItem(paneKey, JSON.stringify(pane))
+      } catch { /* Retain the in-tab preference if persistence is unavailable. */ }
+    }
+    const timer = window.setTimeout(save, 150)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [pane])
   const [popup, setPopup] = useState<Popup>()
   const root = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -43,8 +73,6 @@ export function Browser({ app, title }: { app: App; title: string }) {
   const files = useMemo(() => results(assets, search, filters, sort, asc), [assets, search, filters, sort, asc])
   const selected = files.filter(file => selection.has(file.path))
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
-  const extensions = [...new Set(assets.map(file => file.ext))].sort()
-  const categories = [...new Set(assets.map(file => file.category))]
   const counted = selected.length ? selected : files
   const total = counted.length && counted.every(file => file.size != null)
     ? bytes(counted.reduce((sum, file) => sum + file.size!, 0)) : ''
@@ -118,12 +146,15 @@ export function Browser({ app, title }: { app: App; title: string }) {
     const documentGroup = mode === 'document'
     const split = documentGroup ? group.title.lastIndexOf('/') : -1
     return <div key={group.key} className={documentGroup ? 'document-group' : undefined}>
-      {group.key && <button className="group-heading" aria-expanded={!closed} title={group.title}
-        style={{ paddingLeft: 10 + depth * 16 }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
-        <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
-        {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
-        <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
-      </button>}
+      {group.key && <div className="group-line">
+        <button className="group-heading" aria-expanded={!closed} title={documentGroup ? group.title : group.key}
+          style={{ paddingLeft: 10 + Math.min(depth * 16, 80) }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
+          <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
+          {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
+          <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
+        </button>
+        {!documentGroup && <CopyField label="目录路径" value={group.key} caption="" />}
+      </div>}
       {!closed && group.children?.map(child => renderGroup(child, depth + 1))}
       {!closed && group.files.map(file => <div className="grid-row asset" key={file.path} role="option"
         aria-selected={selection.has(file.path)} tabIndex={0}
@@ -167,9 +198,9 @@ export function Browser({ app, title }: { app: App; title: string }) {
         onChange={event => setSearch(event.target.value)} />
         {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => setSearch('')}><X /></button>}
       </div>
-      <button className="filter-toggle" title="筛选" aria-label="筛选" aria-pressed={!!filters.size || popup?.kind === 'filters'}
+      <button className="filter-toggle" title="筛选" aria-label="筛选" aria-pressed={!!filterCount || popup?.kind === 'filters'}
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
-        <SlidersHorizontal />{filters.size || null}</button>
+        <SlidersHorizontal />{filterCount || null}</button>
       <button title="刷新" aria-label="刷新" onClick={reload}><RefreshCw /></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
@@ -187,24 +218,73 @@ export function Browser({ app, title }: { app: App; title: string }) {
           {!files.length && <p>{message || (assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
         </div>
       </div>
-      {showPane && <References files={selected} app={app} status={indexMessage} width={width} resize={setWidth} close={() => togglePane(false)} />}
+      {showPane && <References files={selected} app={app} status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
+        resize={resize} close={() => togglePane(false)} />}
     </div>
     <footer><span>{files.length} 个文件{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
+      {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
       {message && <span>{message}</span>}<span title={indexMessage}>{indexMessage || '索引及数据库线索 · 尚未完整查询'}</span></footer>
-    {popup?.kind === 'filters' && <div className="popup filters">
-      <header>筛选<button onClick={() => setFilters(new Set())}>重置</button></header>
-      <small>文件类型</small>
-      <div>{categories.map(category => <button key={category} aria-pressed={filters.has(category)}
-        onClick={() => setFilters(toggle(filters, category))}>{category}</button>)}</div>
-      <small>扩展名</small>
-      <div>{extensions.map(ext => <button key={ext} aria-pressed={filters.has('.' + ext)}
-        onClick={() => setFilters(toggle(filters, '.' + ext))}>{ext || '无扩展名'}</button>)}</div>
-    </div>}
+    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} change={setFilters} />}
     {popup && popup.kind !== 'filters' && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
 }
 
+function FilterPanel({ assets, filters, change }: { assets: Asset[]; filters: Filters; change: (value: Filters) => void }) {
+  const types = [...new Set(assets.map(file => file.category))]
+  const extensions = [...new Set(assets.map(file => '.' + file.ext))].sort()
+  const { sizeError, dateError } = filterRanges(filters)
+  const missingSize = assets.some(file => file.size == null)
+  const missingDate = assets.some(file => file.updated == null)
+  function choice(value: string) {
+    return <button key={value} aria-pressed={filters.types.has(value)}
+      onClick={() => change({ ...filters, types: toggle(filters.types, value) })}>
+      {value.startsWith('.') ? value.slice(1) || '无扩展名' : value}
+    </button>
+  }
+  function field(key: 'minimum' | 'maximum' | 'from' | 'through', label: string) {
+    const size = key === 'minimum' || key === 'maximum'
+    return <input type={size ? 'number' : 'date'} min={size ? 0 : undefined} step={size ? 'any' : undefined}
+      aria-label={label} aria-invalid={!!(size ? sizeError : dateError)} placeholder={label} value={filters[key]}
+      onChange={e => change({ ...filters, [key]: e.target.value, [size ? 'unknownSize' : 'unknownDate']: false })} />
+  }
+  return <div className="popup filters">
+    <header>筛选<button onClick={() => change(noFilters)}>重置</button></header>
+    <small>文件类型</small>
+    <div className="choices">{types.map(choice)}</div>
+    <small>扩展名</small>
+    <div className="choices">{extensions.map(choice)}</div>
+    <div className="filter-label">
+      <small>文件大小</small>
+      {(missingSize || filters.unknownSize) && <button aria-pressed={filters.unknownSize}
+        onClick={() => change({ ...filters, minimum: '', maximum: '', unknownSize: !filters.unknownSize })}>仅大小未知</button>}
+    </div>
+    <div className="range size-range">
+      {field('minimum', '最小值')}<small>至</small>{field('maximum', '最大值')}
+      <select aria-label="大小单位" value={filters.unit} onChange={e => change({ ...filters, unit: e.target.value as Filters['unit'] })}>
+        {Object.keys(units).map(unit => <option key={unit}>{unit}</option>)}
+      </select>
+    </div>
+    {sizeError && <small role="alert">{sizeError}</small>}
+    <div className="filter-label">
+      <small>修改日期</small>
+      {(missingDate || filters.unknownDate) && <button aria-pressed={filters.unknownDate}
+        onClick={() => change({ ...filters, from: '', through: '', unknownDate: !filters.unknownDate })}>仅时间未知</button>}
+    </div>
+    <div className="range">
+      {field('from', '开始日期')}<small>至</small>{field('through', '结束日期')}
+    </div>
+    {dateError && <small role="alert">{dateError}</small>}
+    <div className="filter-label">
+      <small>存放目录</small>
+      <label><input type="checkbox" checked={filters.recursive}
+        onChange={e => change({ ...filters, recursive: e.target.checked })} />包含子目录</label>
+    </div>
+    <input className="folder-filter" type="text" aria-label="存放目录" spellCheck={false}
+      placeholder="输入或粘贴目录路径，如 assets/2026" value={filters.folder}
+      onChange={e => change({ ...filters, folder: e.target.value })} />
+  </div>
+}
 function FilePopup({ popup, close, details, enter, leave }: {
   popup: Exclude<Popup, { kind: 'filters' }>; close: () => void; details: (file: Asset) => void
   enter: () => void; leave: () => void

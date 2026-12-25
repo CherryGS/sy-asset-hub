@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalog, groups, resolveHint, results, retainSelection, safeSegment, type Hint } from './assets'
+import { catalog, filterRanges, folderPath, groups, noFilters, resolveHint, results, retainSelection, safeSegment, type Hint } from './assets'
 
 const path = 'assets/资料 库/图片/周 报-20261224010101-abc1234.png'
 const encoded = path.split('/').map(encodeURIComponent).join('/')
@@ -12,7 +12,7 @@ const doc: Hint = {
 }
 const hints = [doc, doc, { ...doc, root_id: 'other', block_id: 'ref', title: '节日', hpath: '/计划/节日' }]
 const assets = catalog(files, hints)
-const search = (text = '', filters: string[] = []) => results(assets, text, new Set(filters), 'label', true)
+const search = (text = '', filters: string[] = []) => results(assets, text, { ...noFilters, types: new Set(filters) }, 'label', true)
 
 describe('workspace paths', () => {
   it('preserves spaces, nested components and exact storage identity', () => {
@@ -78,7 +78,54 @@ describe('shared browsing results', () => {
 
   it('keeps missing index hints last instead of sorting them as zero', () => {
     for (const asc of [true, false]) {
-      expect(results(assets, '', new Set(), 'documents', asc)[0].path).toBe(path)
+      expect(results(assets, '', noFilters, 'documents', asc)[0].path).toBe(path)
     }
+  })
+})
+
+describe('combined metadata filters', () => {
+  const files = catalog([
+    { path: 'assets/图 片/内部/a.png', size: 100 * 1024, updated: +new Date(2025, 11, 28) },
+    { path: 'assets/图 片2/b.png', size: 1024 ** 2, updated: +new Date(2025, 11, 28) - 1 },
+    { path: 'assets/c.png', size: 10 * 1024 ** 2, updated: +new Date(2026, 0, 3) },
+    { path: 'assets/d.txt', size: 0 },
+    { path: 'assets/图 片/e.pdf' },
+  ], [])
+  const find = (filter: Partial<typeof noFilters>) =>
+    results(files, '', { ...noFilters, ...filter }, 'label', true).map(file => file.name)
+
+  it('includes both local dates, up to the last millisecond of the end date', () => {
+    expect(find({ from: '2025-12-28' })).toEqual(['a.png', 'c.png'])
+    expect(find({ through: '2025-12-27' })).toEqual(['b.png'])
+    expect(find({ from: '2025-12-27', through: '2025-12-27' })).toEqual(['b.png'])
+    expect(find({ from: '2025-12-28', through: '2026-01-03' })).toEqual(['a.png', 'c.png'])
+    expect(find({ unknownDate: true })).toEqual(['d.txt', 'e.pdf'])
+  })
+
+  it('uses inclusive, optional numeric bounds, zero and fractional units', () => {
+    expect(find({ unknownSize: true })).toEqual(['e.pdf'])
+    expect(find({ maximum: '0' })).toEqual(['d.txt'])
+    expect(find({ minimum: '100', maximum: '100' })).toEqual(['a.png'])
+    expect(find({ minimum: '0.5', unit: 'MB' })).toEqual(['b.png', 'c.png'])
+    expect(find({ minimum: '102400', maximum: '1048576', unit: 'B' })).toEqual(['a.png', 'b.png'])
+  })
+
+  it('flags inverted and negative bounds and ignores only the invalid range', () => {
+    const invalid = { ...noFilters, minimum: '2', maximum: '1', from: '2026-01-03', through: '2025-12-28' }
+    expect(filterRanges(invalid).dateError).toBeTruthy()
+    expect(filterRanges(invalid).sizeError).toBeTruthy()
+    expect(filterRanges({ ...noFilters, minimum: '-1' }).sizeError).toBeTruthy()
+    expect(find({ ...invalid, types: new Set(['.pdf']) })).toEqual(['e.pdf'])
+  })
+
+  it('accepts copied folder keys, relative paths and backslashes without partial name matches', () => {
+    const key = groups(files, 'folder', '')[0].children?.find(group => group.title === '图 片')?.key
+    expect(key).toBe('assets/图 片')
+    expect(find({ folder: key })).toEqual(['a.png', 'e.pdf'])
+    expect(find({ folder: 'assets/', recursive: false })).toEqual(['c.png', 'd.txt'])
+    expect(find({ folder: '图 片', recursive: false })).toEqual(['e.pdf'])
+    expect(folderPath('/data/assets/图 片/内部/')).toBe('assets/图 片/内部')
+    expect(find({ folder: 'assets\\图 片\\内部\\' })).toEqual(['a.png'])
+    expect(find({ folder: '图 片/', from: '2025-12-28', maximum: '100', types: new Set(['图片', '.pdf']) })).toEqual(['a.png'])
   })
 })

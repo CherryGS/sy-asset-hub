@@ -31,9 +31,9 @@ export function CopyField({ label, value, caption = value }: CopyFieldProps) {
   }
 
   const Icon = !status ? Copy : status === '已复制' ? Check : X
-  return <button className="copy-field" title={`复制${label}\n${value}`} aria-label={`复制${label}`}
+  return <button className="copy-field" title={`复制${label}\n${value}`} aria-label={`复制${label}${caption ? '' : ' ' + value}`}
     onClick={() => void copy()}>
-    <span className="copy-value">{caption}</span>
+    {caption && <span className="copy-value">{caption}</span>}
     <span className="copy-status" role="status"><Icon />{status}</span>
   </button>
 }

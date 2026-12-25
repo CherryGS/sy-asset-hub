@@ -128,7 +128,7 @@ export function References({ files, app, status, width, resize, close }: {
       onPointerMove={event => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           const bounds = event.currentTarget.parentElement!.parentElement!.getBoundingClientRect()
-          resize(Math.max(200, Math.min(bounds.width * 0.55, bounds.right - event.clientX)))
+          resize(Math.max(200, Math.min(bounds.width * (bounds.width < 525 ? 0.85 : 0.45), bounds.right - event.clientX)))
         }
       }} />
     <header>引用线索<button aria-label="收起引用" onClick={close}><X /></button></header>
