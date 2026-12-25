@@ -7,6 +7,7 @@ type Index<T> = { items: T[]; partial: boolean }
 
 export function useWorkspace() {
   const [refresh, setRefresh] = useState(0)
+  const [indexedAt, setIndexedAt] = useState(Date.now)
   const [listing, setListing] = useState<Listing>('loading')
   const [index, setIndex] = useState<Index<Hint>>()
   const [databases, setDatabases] = useState<Index<Database>>()
@@ -14,6 +15,7 @@ export function useWorkspace() {
     setListing('loading')
     setIndex(undefined)
     setDatabases(undefined)
+    setIndexedAt(Date.now())
     setRefresh(n => n + 1)
   }
 
@@ -55,5 +57,5 @@ export function useWorkspace() {
     !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
   ].filter(Boolean).join(' · ')
   const partial = typeof listing === 'string' || listing.partial
-  return { assets, loading, waiting, partial, databases: databases?.items, message, indexMessage, reload, refresh }
+  return { assets, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, refresh }
 }

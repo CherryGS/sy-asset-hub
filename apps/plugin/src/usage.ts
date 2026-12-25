@@ -98,12 +98,16 @@ export class UsageService {
       if (pending) this.persist()
       if (!restored.size) return
       this.update({ latest: new Map([...restored, ...this.snapshot.latest]), previous })
-      if (this.snapshot.status !== 'idle') return
-      void readNotebooks(signal).then(notebooks => {
-        if (!signal.aborted && this.snapshot.status === 'idle') this.update({ notebooks })
-      }).catch(() => {})
     } catch {
       if (!signal.aborted) this.update({ memoryOnly: true })
+    }
+  }
+
+  async refreshNotebooks(signal: AbortSignal) {
+    const before = this.snapshot.notebooks
+    const notebooks = await readNotebooks(signal).catch(() => undefined)
+    if (notebooks && !signal.aborted && !this.lifetime.signal.aborted && before === this.snapshot.notebooks) {
+      this.update({ notebooks })
     }
   }
 

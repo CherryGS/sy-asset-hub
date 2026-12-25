@@ -239,6 +239,11 @@ footer .result-summary, .reapply { color: var(--primary); white-space: normal; t
 .check-summary small { display: block; margin-left: 14px; }
 .filters { right: clamp(6px, 100% - 354px, 160px); top: 41px; width: 348px; max-height: calc(100% - 48px); }
 .choices { display: flex; flex-wrap: wrap; gap: 3px; margin: 5px 0 10px; }
+.usage-filters { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 5px; }
+.usage-filters :is(.choices, label) { display: flex; align-items: center; margin-bottom: 6px; }
+.usage-filters small { flex: none; width: 60px; }
+.usage-filters select { flex: 1; }
+.usage-filters p { margin-top: 8px; }
 .filters button { max-width: 100%; overflow: hidden; }
 .filter-label, .filter-label label { display: flex; gap: 5px; align-items: center; }
 .filter-label { margin: 12px 0 5px; justify-content: space-between; }

@@ -102,6 +102,15 @@ function host() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('plugin usage service', () => {
+  it('loads notebook choices without a scan or a cached check', async () => {
+    const { lookup } = host()
+    const service = new UsageService()
+    await service.refreshNotebooks(new AbortController().signal)
+    expect(service.getSnapshot().notebooks).toEqual(books)
+    expect(lookup).not.toHaveBeenCalled()
+    service.dispose()
+  })
+
   it('cancels during notebook loading without waiting for cache identity or scheduling a scan', async () => {
     const { lookup, workspace, notebooks } = host()
     workspace.mockImplementation(() => new Promise(() => {}))

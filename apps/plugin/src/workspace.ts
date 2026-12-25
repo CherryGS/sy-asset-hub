@@ -69,7 +69,7 @@ async function queryPages<T>(query: string, signal: AbortSignal) {
 
 export function indexedLocations(signal: AbortSignal) {
   return queryPages<Hint>(`SELECT a.path, a.block_id, a.root_id, a.box, d.content AS title,
-      d.hpath, substr(b.content, 1, 96) AS excerpt FROM assets AS a
+      d.hpath, b.type AS blockType, substr(b.content, 1, 96) AS excerpt FROM assets AS a
       LEFT JOIN blocks AS d ON d.id = a.root_id
       LEFT JOIN blocks AS b ON b.id = a.block_id
       WHERE a.path LIKE 'assets/%' ORDER BY a.id`, signal)

@@ -13,7 +13,7 @@ export type BlockLocation = {
   hpath: string
 }
 
-export type Hint = BlockLocation & { path: string; excerpt: string }
+export type Hint = BlockLocation & { path: string; excerpt: string; blockType?: string }
 export type Database = {
   id: string
   name: string

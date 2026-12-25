@@ -1,18 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import type { App } from 'siyuan'
-import { filterRanges, groups, noFilters, results, retainSelection, units, type Asset, type Filters, type Group, type Mode, type SortKey } from './assets'
+import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Group, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
 import { metadata } from './workspace'
 import { openFile, openLocation } from './navigation'
 import { CheckMenu, CheckProgress, CheckSummary } from './Lookup'
 import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, summaryLabel } from './observations'
-import type { UsageScope, UsageService } from './usage'
+import type { Notebook, UsageScope, UsageService } from './usage'
+import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, statuses, type UsageFilters } from './usageFilters'
 import { Details, FileIcon, References } from './Details'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 
 const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText]] as const
+type Filters = FileFilters & UsageFilters
+const noFilters: Filters = { ...noFileFilters, ...noUsageFilters }
 const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['references', '引用']]
 type FileOverlay = { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
 type FolderOverlay = { kind: 'folder'; path: string; x: number; y: number }
@@ -38,8 +41,13 @@ function readPane() {
 }
 
 export function Browser({ app, title, usage }: { app: App; title: string; usage: UsageService }) {
-  const { assets, message, indexMessage, loading, waiting, refresh, reload, databases, partial } = useWorkspace()
+  const { assets, message, indexMessage, loading, waiting, refresh, reload, databases, partial, indexedAt } = useWorkspace()
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
+  useEffect(() => {
+    const request = new AbortController()
+    void usage.refreshNotebooks(request.signal)
+    return () => request.abort()
+  }, [usage, refresh])
   const [applied, apply] = useState(state.latest)
   const busy = checking(state)
   const docs = useMemo(() => documentIndex(assets, databases), [assets, databases])
@@ -49,7 +57,8 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   if (state.status === 'idle' && applied !== state.latest) apply(state.latest)
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState(noFilters)
-  const filterCount = filters.types.size + [
+  const filterCount = filters.types.size + filters.sources.size + [
+    filters.notebook, filters.status,
     filters.minimum || filters.maximum || filters.unknownSize, filters.from || filters.through || filters.unknownDate, filters.folder,
   ].filter(Boolean).length
   const { sizeError, dateError } = filterRanges(filters)
@@ -83,8 +92,14 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   const list = useRef<HTMLDivElement>(null)
   const timer = useRef<number>(0)
   const opening = useRef<AbortController | null>(null)
-  const project = useMemo(() => (data: typeof applied) => results(forBrowsing(assets, data, docs), search, filters, sort, asc,
-    file => knownCount(data.get(file.path))), [assets, docs, search, filters, sort, asc])
+  const project = useMemo(() => (data: typeof applied) => {
+    const candidates = hasUsageFilters(filters)
+      ? assets.filter(file => matchesUsage(file, data.get(file.path), indexedAt, filters)) : assets
+    return results(forBrowsing(candidates, data, docs), search, filters, sort, asc, file => {
+      const checked = data.get(file.path)
+      return outdatedZero(byPath.get(file.path)!, checked, indexedAt) ? undefined : knownCount(checked)
+    })
+  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc])
   const files = useMemo(() => project(applied), [project, applied])
   const selected = files.filter(file => selection.has(file.path)).map(file => ({
     ...byPath.get(file.path)!, detail: file.detail,
@@ -106,9 +121,9 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   }
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
   const changed = useMemo(() => {
-    if (applied === state.latest || (!search && mode !== 'document' && sort !== 'references')) return false
+    if (applied === state.latest || (!search && mode !== 'document' && sort !== 'references' && !hasUsageFilters(filters))) return false
     return listChanged(grouped, groups(project(state.latest), mode, search))
-  }, [applied, state.latest, project, grouped, mode, search, sort])
+  }, [applied, state.latest, project, grouped, mode, search, sort, filters])
   const counted = selected.length ? selected : files
   const total = counted.length && counted.every(file => file.size != null)
     ? bytes(counted.reduce((sum, file) => sum + file.size!, 0)) : ''
@@ -187,6 +202,16 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
       y: (keyboard ? row.bottom : event.clientY) - rect.top })
   }
 
+  function usageCell(path: string) {
+    const checked = state.latest.get(path)
+    const changed = outdatedZero(byPath.get(path)!, checked, indexedAt)
+    const title = checkDescription(checked) + (changed ? '\n发现更新的引用线索，请重新查询' : '')
+    return <div title={title} className="usage-count">
+      {pending.has(path) && '… '}
+      {changed ? <small>新线索</small> : <>{checked?.historical && <small>历史 </small>}{displayCount(checked)}</>}
+    </div>
+  }
+
   function renderGroup(group: Group, depth = 0): React.ReactNode {
     const GroupIcon = mode === 'folder' ? Folder : FileText
     const closed = collapsed.has(group.key)
@@ -225,10 +250,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
         </div>
         <div>{file.ext || '—'}</div><div>{bytes(file.size)}</div><div>{date(file.updated)}</div>
-        <div title={checkDescription(state.latest.get(file.path))} className="usage-count">
-          {pending.has(file.path) && '… '}{state.latest.get(file.path)?.historical && <small>历史 </small>}
-          {displayCount(state.latest.get(file.path))}
-        </div>
+        {usageCell(file.path)}
       </div>)}
     </div>
   }
@@ -283,7 +305,8 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={assets.length}
       partial={partial} start={start} cancel={usage.cancel} />}
     {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}
-    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} change={value => { apply(state.latest); setFilters(value) }} />}
+    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} notebooks={state.notebooks}
+      change={value => { apply(state.latest); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
     {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
       query={busy ? undefined : () => start('current', popup.file)}
@@ -291,7 +314,11 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   </main>
 }
 
-function FilterPanel({ assets, filters, change }: { assets: Asset[]; filters: Filters; change: (value: Filters) => void }) {
+function FilterPanel({ assets, filters, notebooks, change }: {
+  assets: Asset[]; filters: Filters; notebooks: ReadonlyMap<string, Notebook>; change: (value: Filters) => void
+}) {
+  const books = [...notebooks.values()].filter(book => !book.encrypted)
+  const negative = filters.status === '无引用' || filters.status === '未确定'
   const types = [...new Set(assets.map(file => file.category))]
   const extensions = [...new Set(assets.map(file => '.' + file.ext))].sort()
   const { sizeError, dateError } = filterRanges(filters)
@@ -344,6 +371,34 @@ function FilterPanel({ assets, filters, change }: { assets: Asset[]; filters: Fi
     <input className="folder-filter" type="text" aria-label="存放目录" spellCheck={false}
       placeholder="输入或粘贴目录路径，如 assets/2026" value={filters.folder}
       onChange={e => change({ ...filters, folder: e.target.value })} />
+    <div className="usage-filters">
+      <div className="choices">
+        <small>引用状态</small>
+        {statuses.map(status => <button key={status} aria-pressed={filters.status === status}
+          onClick={() => change({ ...filters, ...(status === '有引用' ? {} : noUsageFilters),
+            status: filters.status === status ? '' : status })}>{status}</button>)}
+      </div>
+      <div className="choices">
+        <small>引用来源</small>
+        {sources.map(source => <button key={source} aria-pressed={filters.sources.has(source)}
+          title={source === '题头图' ? '依据手动查询的题头图记录' : undefined}
+          onClick={() => change({ ...filters, status: negative ? '' : filters.status,
+            sources: toggle(filters.sources, source) })}>{source}</button>)}
+      </div>
+      <label><small>笔记本</small>
+        <select aria-label="引用笔记本" title="数据库按已知嵌入位置匹配笔记本" value={filters.notebook}
+          onChange={e => change({ ...filters, status: negative ? '' : filters.status, notebook: e.target.value })}>
+          <option value="">全部笔记本</option>
+          {filters.notebook && !books.some(book => book.id === filters.notebook) &&
+            <option value={filters.notebook}>笔记本不可用</option>}
+          {books.map(book => <option key={book.id} value={book.id}>
+            {book.name}{book.closed && '（已关闭）'}
+          </option>)}
+        </select>
+      </label>
+      <p>{filters.sources.has('题头图') ? '题头图依据手动查询记录，筛选时不会自动查询。'
+        : '按已有线索和查询记录筛选。仅查全且为零时列为无引用。'}</p>
+    </div>
   </div>
 }
 function FolderMenu({ popup }: { popup: FolderOverlay }) {
