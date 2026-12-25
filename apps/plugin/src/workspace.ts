@@ -1,0 +1,185 @@
+import type { APIPOSTRoutes } from 'siyuan'
+import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
+
+type Route = '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
+
+async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['request'], signal: AbortSignal) {
+  const res = await fetch(route, {
+    method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' }, signal,
+  })
+  if (!res.ok) throw new Error(res.statusText)
+  const result = await res.json() as APIPOSTRoutes[P]['response']
+  if (result.code !== 0) throw new Error(result.msg)
+  return result.data as Extract<APIPOSTRoutes[P]['response'], { code: 0 }>['data']
+}
+
+export async function inventory(signal: AbortSignal) {
+  const files: FileInfo[] = []
+  let partial = false
+  const queue = ['assets']
+  for (const folder of queue) {
+    try {
+      const entries = await post('/api/file/readDir', { path: '/data/' + folder }, signal)
+      for (const entry of entries) {
+        if (entry.isSymlink || !safeSegment(entry.name)) {
+          partial = true
+          continue
+        }
+        const path = folder + '/' + entry.name
+        if (entry.isDir) queue.push(path)
+        else files.push({ path, updated: entry.updated ? entry.updated * 1000 : undefined })
+      }
+    } catch (error) {
+      if (signal.aborted || folder === 'assets') throw error
+      partial = true
+    }
+  }
+  return { files, partial }
+}
+
+async function queryPages<T>(query: string, signal: AbortSignal) {
+  const items: T[] = []
+  const page = 64
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const stmt = `${query} LIMIT ${page} OFFSET ${items.length}`
+      const rows = await post('/api/query/sql', { stmt }, signal) as unknown as T[] | null
+      if (rows === null) break
+      if (!Array.isArray(rows)) throw new Error('Invalid SQL response')
+      items.push(...rows)
+      if (rows.length < page) break
+    }
+    return { items, partial: false }
+  } catch (error) {
+    if (signal.aborted) throw error
+    return { items, partial: true }
+  }
+}
+
+export function indexedLocations(signal: AbortSignal) {
+  return queryPages<Hint>(`SELECT a.path, a.block_id, a.root_id, a.box, d.content AS title,
+      d.hpath, substr(b.content, 1, 96) AS excerpt FROM assets AS a
+      LEFT JOIN blocks AS d ON d.id = a.root_id
+      LEFT JOIN blocks AS b ON b.id = a.block_id
+      WHERE a.path LIKE 'assets/%' ORDER BY a.id`, signal)
+}
+
+async function readDatabase(database: Database, signal: AbortSignal) {
+  const { av } = await post('/api/av/getAttributeView', { id: database.id }, signal)
+  if (av?.id !== database.id || !Array.isArray(av.keyValues)) {
+    return false
+  }
+  let partial = false
+  if (typeof av.name === 'string' && av.name) database.name = av.name
+  for (const column of av.keyValues) {
+    if (!column?.key?.id || !column.key.type) {
+      partial = true
+      continue
+    }
+    const { key, values } = column
+    if (key.type !== 'mAsset') continue
+    for (const [index, cell] of (values ?? []).entries()) {
+      if (!cell || (cell.type && cell.type !== 'mAsset')) {
+        partial = true
+        continue
+      }
+      const paths: string[] = []
+      for (const asset of cell.mAsset ?? []) {
+        if (typeof asset?.content !== 'string') partial = true
+        else if (asset.content.startsWith('assets/')) paths.push(asset.content)
+      }
+      if (paths.length) database.values.push({
+        id: key.id + '/' + (cell.id || cell.blockID || '#' + index),
+        field: typeof key.name === 'string' && key.name || key.id, paths,
+      })
+    }
+  }
+  return !partial
+}
+
+export async function indexedDatabases(signal: AbortSignal) {
+  const blocks = await queryPages<BlockLocation & { markdown: string }>(
+    `SELECT b.id AS block_id, b.root_id, b.box, b.markdown, d.content AS title, d.hpath
+      FROM blocks AS b LEFT JOIN blocks AS d ON d.id = b.root_id
+      WHERE b.type = 'av' ORDER BY b.id`, signal)
+  let partial = blocks.partial
+  const databases = new Map<string, Database>()
+  for (const { markdown, ...block } of blocks.items) {
+    const id = /\sdata-av-id\s*=\s*(["'])(\d{14}-[a-z0-9]{7})\1/.exec(markdown)?.[2]
+    if (!id || !block.block_id || !block.root_id) {
+      partial = true
+      continue
+    }
+    const database: Database = databases.get(id) ?? { id, name: id, embeddings: [], values: [] }
+    database.embeddings.push(block)
+    databases.set(id, database)
+  }
+  const queue = databases.values()
+  async function worker() {
+    while (!signal.aborted) {
+      const database = queue.next().value
+      if (!database) return
+      try {
+        if (!await readDatabase(database, signal)) partial = true
+      } catch (error) {
+        if (signal.aborted) throw error
+        partial = true
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
+  signal.throwIfAborted()
+  return { items: [...databases.values()], partial }
+}
+
+// statAsset interprets asset references. Avoid spellings that may address another file.
+export async function metadata(file: FileInfo, signal: AbortSignal): Promise<FileInfo> {
+  if (/[?#%]/.test(file.path)) return file
+  const stat = await post('/api/asset/statAsset', { path: file.path }, signal)
+  if (!stat || !Number.isSafeInteger(stat.size) || stat.size < 0) return file
+  return { ...file, size: stat.size, updated: file.updated || stat.updated, local: stat.downloaded !== false }
+}
+
+export async function withSizes(files: FileInfo[], signal: AbortSignal) {
+  const measured = [...files]
+  let next = 0
+  async function worker() {
+    while (!signal.aborted && next < Math.min(files.length, 256)) {
+      const i = next++
+      measured[i] = await metadata(files[i], signal).catch(() => files[i])
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
+  return measured
+}
+
+export const raster = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']
+
+export function canPreview(file: Asset) {
+  return file.local && raster.includes(file.ext) && !!file.size && file.size <= 5 * 1024 * 1024
+}
+
+export async function imageBlob(path: string, size: number, ext: string, signal: AbortSignal) {
+  // Read exactly the enumerated workspace file. The /assets route may fetch cloud data.
+  const response = await fetch('/api/file/getFile', {
+    method: 'POST', body: JSON.stringify({ path: '/data/' + path }),
+    headers: { 'Content-Type': 'application/json' }, signal,
+  })
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > size) throw new Error()
+  const reader = response.body.getReader()
+  const content = new Uint8Array(size)
+  let offset = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (offset + value.length > size) {
+      await reader.cancel()
+      throw new Error()
+    }
+    content.set(value, offset)
+    offset += value.length
+  }
+  if (offset !== size) throw new Error()
+  return new Blob([content], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) })
+}

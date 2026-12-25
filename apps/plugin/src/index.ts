@@ -7,12 +7,12 @@ export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, () => void>()
 
   onload() {
-    const { tabs, displayName } = this
+    const { tabs, displayName, app } = this
     this.addTab({
       type: tabType,
       init() {
         tabs.get(this.element)?.()
-        tabs.set(this.element, mountTab(this.element, displayName))
+        tabs.set(this.element, mountTab(this.element, displayName, app))
       },
       destroy() {
         tabs.get(this.element)?.()

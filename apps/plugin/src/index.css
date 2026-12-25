@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./browser.css";
 
 /* The stylesheet lives inside each tab. SiYuan theme variables cross the shadow boundary. */
 :host {

@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client'
+import type { App } from 'siyuan'
+import { Browser } from './Browser'
 import styles from './index.css?inline'
 
-export function mountTab(panel: Element, title: string) {
+export function mountTab(panel: Element, title: string, app: App) {
   const doc = panel.ownerDocument
   const host = doc.createElement('div')
   const shadow = host.attachShadow({ mode: 'open' })
@@ -12,7 +14,7 @@ export function mountTab(panel: Element, title: string) {
   panel.append(host)
 
   const root = createRoot(container)
-  root.render(<main aria-label={title} className="min-h-full bg-background text-foreground" />)
+  root.render(<Browser title={title} app={app} />)
 
   return () => {
     root.unmount()

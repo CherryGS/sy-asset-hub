@@ -5,6 +5,6 @@
   "backends": ["all"],
   "frontends": ["desktop", "desktop-window", "browser-desktop"],
   "disabledInPublish": true,
-  "displayName": { "default": "Asset Hub" },
-  "description": { "default": "A workspace for SiYuan assets." }
+  "displayName": { "default": "Asset Hub", "zh_CN": "资源中心" },
+  "description": { "default": "A workspace for SiYuan assets.", "zh_CN": "浏览工作空间中的资源文件和索引关联文档。" }
 }

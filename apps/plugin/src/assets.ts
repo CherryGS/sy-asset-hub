@@ -1,0 +1,195 @@
+export type FileInfo = {
+  path: string
+  updated?: number
+  size?: number
+  local?: boolean
+}
+
+export type BlockLocation = {
+  root_id: string
+  block_id: string
+  box: string
+  title: string
+  hpath: string
+}
+
+export type Hint = BlockLocation & { path: string; excerpt: string }
+export type Database = {
+  id: string
+  name: string
+  embeddings: BlockLocation[]
+  values: { id: string; field: string; paths: string[] }[]
+}
+type Location = Hint | (BlockLocation & { database: string })
+
+const categories: Record<string, string[]> = {
+  图片: 'jpg jpeg png gif webp bmp ico svg avif tif tiff heic'.split(' '),
+  视频: 'mp4 mov avi webm mkv m4v flv'.split(' '),
+  音频: 'mp3 ogg m4a flac wav aac opus'.split(' '),
+  文档: 'pdf doc docx xls xlsx ppt pptx odt epub csv'.split(' '),
+  压缩包: 'zip rar 7z gz tar bz2 xz'.split(' '),
+  代码与文本: 'txt md json html xml yml yaml js ts py css java c cpp log'.split(' '),
+}
+
+export function safeSegment(name: string) {
+  return !!name && name !== '.' && name !== '..' && !/[\\/\0:]/.test(name)
+}
+
+export function resolveHint(path: string, inventory: ReadonlySet<string>) {
+  if (!path?.startsWith('assets/') || !path.split('/').every(safeSegment)) return
+  const literal = inventory.has(path)
+  if (!path.includes('%')) return literal ? path : undefined
+  try {
+    const parts = path.split('/').map(decodeURIComponent)
+    if (!parts.every(safeSegment)) return
+    const decoded = parts.join('/')
+    if (inventory.has(decoded)) return literal ? undefined : decoded
+  } catch {
+    // A literal percent sign may be part of a stored filename.
+  }
+  return literal ? path : undefined
+}
+
+function describe(file: FileInfo) {
+  const split = file.path.lastIndexOf('/')
+  const folder = file.path.slice(0, split)
+  const name = file.path.slice(split + 1)
+  const dot = name.lastIndexOf('.')
+  const suffix = dot > 0 ? name.slice(dot) : ''
+  const ext = suffix.slice(1).toLowerCase()
+  const stem = name.slice(0, name.length - suffix.length)
+  const match = /^(.+)-(\d{14}-[a-z0-9]{7})$/.exec(stem)
+  const label = match?.[1].trim() ? match[1] + suffix : name
+  const category = Object.keys(categories).find(key => categories[key].includes(ext)) ?? '其他'
+  const documents = new Map<string, Location[]>()
+  const databases: Database[] = []
+  return { ...file, folder, name, ext, label, category, documents, databases, id: match?.[2] ?? '', detail: '' }
+}
+
+export type Asset = ReturnType<typeof describe>
+
+function addLocation(file: Asset, hint: Location) {
+  const locations = file.documents.get(hint.root_id) ?? []
+  if (!locations.some(item => item.block_id === hint.block_id && ('database' in item) === ('database' in hint))) {
+    locations.push(hint)
+    file.documents.set(hint.root_id, locations)
+  }
+}
+
+export function catalog(files: FileInfo[], hints: Hint[], databases: Database[] = []) {
+  const byPath = new Map(files.map(file => [file.path, describe(file)]))
+  const paths = new Set(byPath.keys())
+  for (const hint of hints) {
+    const path = resolveHint(hint.path, paths)
+    if (!path || !hint.root_id || !hint.block_id) continue
+    addLocation(byPath.get(path)!, hint)
+  }
+  for (const database of databases) {
+    // One cell may list the same file in multiple spellings. Embeddings are navigation targets only.
+    const matches = new Map<Asset, Map<string, Database['values'][number]>>()
+    for (const value of database.values) {
+      for (const raw of value.paths) {
+        const path = resolveHint(raw, paths)
+        if (!path) continue
+        const file = byPath.get(path)!
+        const values = matches.get(file) ?? new Map()
+        values.set(value.id, value)
+        matches.set(file, values)
+      }
+    }
+    for (const [file, values] of matches) {
+      file.databases.push({ ...database, values: [...values.values()] })
+      for (const block of database.embeddings) addLocation(file, { ...block, database: database.name })
+    }
+  }
+  return [...byPath.values()]
+}
+
+export type SortKey = 'label' | 'ext' | 'updated' | 'size' | 'documents'
+export type Mode = 'flat' | 'folder' | 'document'
+const collator = new Intl.Collator('zh-CN', { numeric: true })
+
+function matchesDoc(hint: BlockLocation, query: string) {
+  return [hint.title, hint.hpath].some(value => value?.toLowerCase().includes(query))
+}
+
+export function results(assets: Asset[], search: string, filters: Set<string>, key: SortKey, ascending: boolean) {
+  const query = search.toLowerCase()
+  const matches = assets.filter(file => {
+    if (filters.size && !filters.has(file.category) && !filters.has('.' + file.ext)) return false
+    return file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)
+      || [...file.documents.values()].some(([doc]) => matchesDoc(doc, query))
+  })
+  const labels = new Map<string, Asset[]>()
+  for (const file of matches) {
+    const siblings = labels.get(file.label) ?? []
+    siblings.push(file)
+    labels.set(file.label, siblings)
+  }
+  return matches.map(file => {
+    const collisions = labels.get(file.label)!
+    if (collisions.length === 1) return file
+    let detail = file.folder
+    const sameFolder = collisions.filter(other => other.folder === file.folder && other !== file)
+    if (sameFolder.length && file.id) {
+      let n = 4
+      while (n < file.id.length && sameFolder.some(other => other.id.endsWith(file.id.slice(-n)))) n++
+      detail += ' · ' + file.id.slice(-n)
+    }
+    return { ...file, detail }
+  }).sort((left, right) => {
+    const a = key === 'documents' ? left.documents.size || undefined : left[key]
+    const b = key === 'documents' ? right.documents.size || undefined : right[key]
+    if (a == null || b == null) return Number(a == null) - Number(b == null)
+    const diff = typeof a === 'number' ? a - Number(b) : collator.compare(a, String(b))
+    return (ascending ? diff : -diff) || collator.compare(left.path, right.path)
+  })
+}
+
+export type Group = { key: string; title: string; files: Asset[]; children?: Group[]; count?: number }
+function folders(files: Asset[]) {
+  const tree = new Map<string, Group>()
+  for (const file of files) {
+    let parent: Group | undefined
+    for (const segment of file.folder.split('/')) {
+      const key: string = parent ? parent.key + '/' + segment : segment
+      let group = tree.get(key)
+      if (!group) {
+        group = { key, title: segment, files: [], children: [], count: 0 }
+        tree.set(key, group)
+        parent?.children?.push(group)
+      }
+      group.count!++
+      parent = group
+    }
+    parent!.files.push(file)
+  }
+  for (const folder of tree.values()) folder.children!.sort((a, b) => collator.compare(a.title, b.title))
+  return files.length ? [tree.get('assets')!] : []
+}
+
+export function groups(files: Asset[], mode: Mode, search: string): Group[] {
+  if (mode === 'flat') return [{ key: '', title: '', files }]
+  if (mode === 'folder') return folders(files)
+  const grouped = new Map<string, Group>()
+  function add(key: string, title: string, file: Asset) {
+    const group = grouped.get(key) ?? { key, title, files: [] }
+    group.files.push(file)
+    grouped.set(key, group)
+  }
+  const query = search.toLowerCase()
+  for (const file of files) {
+    if (!file.documents.size) add('unknown', '无已知关联文档', file)
+    else {
+      const fileMatch = file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)
+      for (const [id, [doc]] of file.documents) {
+        if (fileMatch || matchesDoc(doc, query)) add(id, doc.hpath || doc.title || id, file)
+      }
+    }
+  }
+  return [...grouped.values()].sort((a, b) => collator.compare(a.title, b.title))
+}
+
+export function retainSelection(files: Asset[], selected: Set<string>) {
+  return new Set(files.filter(file => selected.has(file.path)).map(file => file.path))
+}
