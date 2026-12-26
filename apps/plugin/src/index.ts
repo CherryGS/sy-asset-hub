@@ -1,4 +1,5 @@
 import { getFrontend, openTab, Plugin, Setting, showMessage } from 'siyuan'
+import { enableDesktopReads } from './desktopReads'
 import { listenForImports } from './nativeImport'
 import { migrationSetting } from './migrationSetting'
 import { mountTab } from './tab'
@@ -11,12 +12,14 @@ const tabIcon = 'iconFolder'
 
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, ReturnType<typeof mountTab>>()
+  private stopDesktopReads?: () => void
   private stopMenus?: () => void
   private readonly arrivals = new Set<AbortController>()
   private usage?: UsageService
   private stopImports?: () => void
 
   onload() {
+    this.stopDesktopReads = enableDesktopReads(getFrontend)
     const { tabs, displayName, app, arrivals } = this
     // SiYuan restores missing custom data as {} and compares it when reusing tabs.
     const open = () => openTab({
@@ -78,6 +81,7 @@ export default class AssetHubPlugin extends Plugin {
   }
 
   onunload() {
+    this.stopDesktopReads?.()
     this.setting?.close()
     this.stopMenus?.()
     for (const request of this.arrivals) request.abort()

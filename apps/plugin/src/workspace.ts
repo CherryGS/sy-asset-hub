@@ -1,3 +1,5 @@
+import { desktopReads, type DesktopReads } from './desktopReads'
+import type { Entry } from './desktopFiles'
 import type { APIPOSTRoutes } from 'siyuan'
 import type { Notebook } from './usage'
 import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
@@ -51,14 +53,18 @@ export function observedFile(file: FileInfo, order: number) {
 export const readOrder = (file: FileInfo) => versions.get(file) ?? 0
 
 export async function inventory(signal: AbortSignal, progress?: (files: FileInfo[]) => void, preferred?: string,
-  directories?: Map<string, number>, gaps?: string[]) {
+  directories?: Map<string, number>, gaps?: string[], binding = desktopReads(signal)) {
+  const local = await binding
+  function directory(path: string): Promise<Entry[]> {
+    return local ? local.directory(path) : post('/api/file/readDir', { path }, signal)
+  }
   const files: FileInfo[] = []
   let nextUpdate = 0
   let reported = 0
   let partial = false
   if (gaps) {
     signal.throwIfAborted()
-    const data = await post('/api/file/readDir', { path: '/data' }, signal)
+    const data = await directory('/data')
     const roots = data.filter(entry => entry?.name === 'assets')
     if (roots.length !== 1 || roots[0].isDir !== true || roots[0].isSymlink !== false) {
       gaps.push('无法确认 assets 为安全的本地目录')
@@ -69,7 +75,7 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
     signal.throwIfAborted()
     try {
       const order = beginRead()
-      const entries = await post('/api/file/readDir', { path: '/data/' + folder }, signal)
+      const entries = await directory('/data/' + folder)
       if (!Array.isArray(entries)) throw new Error('Invalid directory')
       directories?.set(folder, order)
       if (directories && entries.some(entry => entry?.isSymlink !== false || typeof entry.isDir !== 'boolean')) partial = true
@@ -107,8 +113,15 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
           continue
         }
         const path = folder + '/' + entry.name
-        if (!entry.isDir) files.push(observedFile({ path, updated: entry.updated ? entry.updated * 1000 : undefined }, order))
-        else if (preferred === path || preferred?.startsWith(path + '/')) priority = path
+        if (!entry.isDir) {
+          const file: FileInfo = { path, updated: entry.updated ? entry.updated * 1000 : undefined }
+          // Reuse fresh directory stats for the size queue. Duplicate checks
+          // take a separate measurement after traversal.
+          if (local && !gaps && entry.metadata) {
+            Object.assign(file, { size: entry.metadata.size, statUpdated: entry.metadata.updated, local: true })
+          }
+          files.push(observedFile(file, order))
+        } else if (preferred === path || preferred?.startsWith(path + '/')) priority = path
         else queue.push(path)
       }
     }
@@ -119,6 +132,7 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
       nextUpdate = Date.now() + 1500
     }
   }
+  await local?.revalidate()
   return { files, partial }
 }
 
@@ -219,9 +233,11 @@ export async function indexedDatabases(signal: AbortSignal) {
 }
 
 // statAsset interprets asset references. Avoid spellings that may address another file.
-export async function metadata(file: FileInfo, signal: AbortSignal): Promise<FileInfo> {
+export async function metadata(file: FileInfo, signal: AbortSignal, local?: DesktopReads): Promise<FileInfo> {
   if (/[?#%]/.test(file.path)) return file
-  const stat = await post('/api/asset/statAsset', { path: file.path }, signal)
+  const present = await local?.stat(file.path)
+  const stat = present ?? await post('/api/asset/statAsset', { path: file.path }, signal)
+  if (local && !present && stat?.downloaded !== false) throw new Error('本地文件已变化')
   if (!stat || !Number.isSafeInteger(stat.size) || stat.size < 0) return file
   return { ...file, size: stat.size, updated: file.updated || stat.updated, statUpdated: stat.updated, local: stat.downloaded !== false }
 }

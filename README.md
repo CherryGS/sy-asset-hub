@@ -4,6 +4,8 @@
 
 Open **Asset Hub** from the top-right folder button or the command palette. Browse files under the workspace’s `data/assets/` tree, search by filename or referring document, and hover over a file icon to preview it.
 
+On Windows with SiYuan Desktop 3.9.1, Asset Hub automatically reads directories, local file metadata and file contents for comparisons directly from disk when it can verify the local workspace. Otherwise it uses the SiYuan API. SiYuan still handles cloud availability, references and all writes.
+
 ## Checks
 
 - Look up references for the current file, a selection or the whole collection. Full checks examine saved documents, title images and database values, including closed ordinary notebooks. Encrypted notebooks are excluded.

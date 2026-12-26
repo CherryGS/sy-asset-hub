@@ -1,7 +1,8 @@
 import type { AssetReferencesData } from 'siyuan'
+import { desktopReads } from './desktopReads'
 import { bounded } from './discovery'
 import { evidence, pathKey, propose, selection, type MigrationScope, type Eligible, type MigrationRow } from './migrationRules'
-import { guard, inspectFiles, record, unchanged, verify, workspace, type Identity } from './migrationFiles'
+import { guard, inspectFiles, record, unchanged, workspace, type Identity } from './migrationFiles'
 import { requestPath } from './usageEvidence'
 import { post, readNotebooks } from './workspace'
 
@@ -73,7 +74,8 @@ function collisions(rows: MigrationRow[]) {
 export async function previewMigration(signal: AbortSignal, scope: MigrationScope = 'root', progress?: Progress): Promise<Review> {
   const dir = await workspace(signal)
   const backup = runRoot + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
-  const files = inspectFiles(signal)
+  const local = await desktopReads(signal, dir, backup)
+  const files = inspectFiles(signal, local)
   const { rows, placed } = await files.enumerate(scope)
   const conflicts = collisions(rows)
   for (const row of rows) {
@@ -107,6 +109,7 @@ export async function previewMigration(signal: AbortSignal, scope: MigrationScop
     }
   }
   await guard(dir, signal)
+  await local?.revalidate()
   // Keep the reviewed paths and counts fixed while confirmation is pending and during async writes.
   rows.forEach(Object.freeze)
   Object.freeze(rows)
@@ -154,17 +157,21 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     source: original(row), target: destination(row), stage: stage(row), backup: saved(row),
     size: row.size, updated: row.statUpdated, created: row.created, count: row.count,
   }))
+  let local: Awaited<ReturnType<typeof desktopReads>>
+  async function pass(request: AbortSignal) {
+    return inspectFiles(request, await local?.revalidate(request))
+  }
   let step = 0
   let recorded: number | undefined
   async function requireManifest(files: ReturnType<typeof inspectFiles>) {
     if ((await files.inspect(manifest, 'file'))?.updated !== recorded) throw new Error('恢复清单已变化')
   }
   async function checkpoint(phase: string, details: object, stop = signal) {
-    const before = inspectFiles(stop)
+    const before = await pass(stop)
     await requireManifest(before)
     const folder = backup + '/progress/' + page(step, recordLimit)
     return record(dir, folder + String(++step).padStart(8, '0') + '.json',
-      { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop, before)
+      { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop, pass, before)
   }
   function fail(row: Eligible, reason: string) {
     Object.assign(results.get(row.path)!, { status: 'failed', reason })
@@ -192,7 +199,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   // SiYuan 3.9.1 preflight resolves paths without editing references.
   // Pin identities here, then require byte equality at both write boundaries.
   async function inspectCopies(group: Eligible[]) {
-    const before = inspectFiles(signal)
+    const before = await pass(signal)
     await perFile(group, async row => {
       unchanged(row, await before.asset(row.path))
       const copy = await before.asset(row.target)
@@ -202,7 +209,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   }
 
   async function checkCopies(group: Eligible[], backup = false) {
-    const before = inspectFiles(signal)
+    const before = await pass(signal)
     // Each pair holds two streams. Share only directory evidence within
     // this read pass, keeping fresh metadata checks before opening files.
     for (let i = 0; i < group.length; i += 2) {
@@ -211,11 +218,11 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         unchanged(row, await before.asset(row.path))
         const copy = copies.get(row.path)!
         unchanged(copy, await before.asset(row.target))
-        await verify(row, copy, signal)
+        await before.verify(row, copy)
       })
     }
     signal.throwIfAborted()
-    const after = inspectFiles(signal)
+    const after = await pass(signal)
     await perFile(group.filter(pending), async row => {
       unchanged(row, await after.asset(row.path))
       unchanged(copies.get(row.path)!, await after.asset(row.target))
@@ -271,7 +278,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
 
   async function place(group: Eligible[]) {
     for (const publish of [false, true]) {
-      const before = inspectFiles(signal)
+      const before = await pass(signal)
       group = await perFile(group, async row => {
         unchanged(row, await before.asset(row.path))
         await before.vacant(row.target)
@@ -313,7 +320,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         await post('/api/file/renameFile', { path: original(row), newPath: saved(row) }, submitted)
       }, lifetime)
       await guard(dir, lifetime)
-      const after = inspectFiles(lifetime)
+      const after = await pass(lifetime)
       await perFile(attempted, async (row, result) => {
         await after.inspect(saved(row), 'file')
         await after.inspect(original(row), 'absent')
@@ -333,7 +340,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
 
   async function moveFolder(folder: Folder) {
     const { source, backup } = folder
-    const before = inspectFiles(signal)
+    const before = await pass(signal)
     await requireManifest(before)
     await before.inspect(backup, 'absent')
     await guard(dir, signal)
@@ -348,7 +355,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     const acknowledged = await post('/api/file/renameFile', { path: source, newPath: backup }, submitted)
       .then(() => true, () => false)
     await guard(dir, lifetime)
-    const after = inspectFiles(lifetime)
+    const after = await pass(lifetime)
     await after.inspect(parent(source), 'folder')
     await after.inspect(source, 'absent')
     const empty = await after.empty(backup)
@@ -356,7 +363,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     // another writer. Never move it back on the strength of its path alone.
     if (!acknowledged) throw new Error('未收到目录移动确认')
     if (!empty) {
-      const restore = inspectFiles(lifetime)
+      const restore = await pass(lifetime)
       await requireManifest(restore)
       await restore.inspect(backup, 'folder')
       await restore.inspect(parent(source), 'folder')
@@ -366,7 +373,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       const restored = await post('/api/file/renameFile', { path: backup, newPath: source }, submitted)
         .then(() => true, () => false)
       await guard(dir, lifetime)
-      const fresh = inspectFiles(lifetime)
+      const fresh = await pass(lifetime)
       await fresh.inspect(backup, 'absent')
       if (await fresh.empty(source) || !restored) throw new Error('无法确认目录恢复结果')
       folder.status = 'restored'
@@ -389,7 +396,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       }
       progress?.('清理空目录 · 已处理 ' + start + ' / ' + paths.length + ' · 本组 ' + group.length + ' 项')
       result.folders.push(...group)
-      const before = inspectFiles(signal)
+      const before = await pass(signal)
       await Promise.all(group.map(async folder => {
         try {
           if (!await before.empty(folder.source)) folder.status = 'kept'
@@ -441,9 +448,10 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       throw new Error('预览数据无效')
     }
     await guard(dir, signal)
+    local = await desktopReads(signal, dir, backup)
     // Check ancestors again before the first reference lookup and manifest write.
     // The copy loop repeats these checks because other files can change mid-run.
-    const before = inspectFiles(signal)
+    const before = await pass(signal)
     await bounded(files, signal, async row => {
       try {
         unchanged(row, await before.asset(row.path))
@@ -454,8 +462,8 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     if (!rows.length) return report
     rows = await recheck(rows, false)
     if (!rows.length) return report
-    await inspectFiles(signal).inspect(backup, 'absent')
-    recorded = await record(dir, manifest, { workspace: dir, time: Date.now(), mappings }, signal)
+    await (await pass(signal)).inspect(backup, 'absent')
+    recorded = await record(dir, manifest, { workspace: dir, time: Date.now(), mappings }, signal, pass)
     await groups(rows, '放置副本', place)
     progress?.('记录副本放置结果…')
     await checkpoint('copies', { rows: report.rows })

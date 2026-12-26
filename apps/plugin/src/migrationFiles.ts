@@ -1,12 +1,13 @@
 import type { DirectoryEntry } from 'siyuan'
+import type { DesktopReads } from './desktopReads'
 import { safeSegment } from './assets'
 import { negativeStat } from './discovery'
 import { equal } from './duplicates'
 import { localReader, post } from './workspace'
 import { pathKey as key, safeName, propose, type MigrationRow, type MigrationScope } from './migrationRules'
 
-async function directory(path: string, signal: AbortSignal) {
-  const entries = await post('/api/file/readDir', { path }, signal)
+async function directory(path: string, signal: AbortSignal, local?: DesktopReads) {
+  const entries = local ? await local.directory(path) : await post('/api/file/readDir', { path }, signal)
   if (!Array.isArray(entries)) throw new Error('无法读取目录 ' + path)
   const index = new Map<string, DirectoryEntry | null>()
   function add(name: string, entry: DirectoryEntry) {
@@ -26,10 +27,10 @@ async function directory(path: string, signal: AbortSignal) {
 
 // Directory evidence is shared within a read pass only. Missing ancestors
 // may be created by the host, but no observed link or alias may be traversed.
-export function inspectFiles(signal: AbortSignal) {
+export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
   const cache = new Map<string, ReturnType<typeof directory>>()
   function list(path: string) {
-    const pending = cache.get(path) ?? directory(path, signal)
+    const pending = cache.get(path) ?? directory(path, signal, local)
     cache.set(path, pending)
     return pending
   }
@@ -53,7 +54,7 @@ export function inspectFiles(signal: AbortSignal) {
   async function asset(path: string) {
     const entry = await inspect('/data/' + path, 'file')
     await inspect('/data/' + path + '.sya', 'absent')
-    const current = await assetStat(path, signal)
+    const current = await assetStat(path, signal, local)
     if (Math.floor(current.statUpdated / 1000) !== entry?.updated) throw new Error('本地文件元数据不一致')
     return current
   }
@@ -100,9 +101,9 @@ export function inspectFiles(signal: AbortSignal) {
   }
   async function empty(path: string) {
     await inspect(path, 'folder')
-    return (await directory(path, signal)).entries.length === 0
+    return (await directory(path, signal, local)).entries.length === 0
   }
-  return { inspect, enumerate, asset, vacant, empty }
+  return { inspect, enumerate, asset, vacant, empty, verify: (a: Identity, b: Identity) => verify(a, b, signal, local) }
 }
 
 export type Identity = { path: string; size: number; statUpdated: number; created: number }
@@ -114,8 +115,10 @@ export function unchanged(expected: Identity, actual: Identity) {
   }
 }
 
-async function assetStat(path: string, signal: AbortSignal) {
-  const stat = await post('/api/asset/statAsset', { path }, signal)
+async function assetStat(path: string, signal: AbortSignal, local?: DesktopReads) {
+  const present = await local?.stat(path)
+  const stat = present ?? await post('/api/asset/statAsset', { path }, signal)
+  if (local && !present) throw new Error('本地文件已变化')
   const downloaded: unknown = stat?.downloaded
   if (!stat || (downloaded !== undefined && downloaded !== true) || !Number.isSafeInteger(stat.size) || stat.size < 0
     || !Number.isSafeInteger(stat.created) || !Number.isSafeInteger(stat.updated)) throw new Error('本地文件不可用或元数据不一致')
@@ -124,9 +127,9 @@ async function assetStat(path: string, signal: AbortSignal) {
 
 // Check each file at its own EOF. The caller repeats directory and identity
 // checks for the whole group once all streams have finished.
-export async function verify(source: Identity, copy: Identity, signal: AbortSignal) {
-  if (!await equal(source, copy, localReader, async file => {
-    const current = await assetStat(file.path, signal)
+async function verify(source: Identity, copy: Identity, signal: AbortSignal, local?: DesktopReads) {
+  if (!await equal(source, copy, local?.open ?? localReader, async file => {
+    const current = await assetStat(file.path, signal, local)
     unchanged(file.path === source.path ? source : copy, current)
     return current
   }, signal)) throw new Error('副本与原件内容不符')
@@ -147,16 +150,16 @@ export async function guard(expected: string, signal: AbortSignal) {
 // Never truncate the original manifest. Each checkpoint has a new name, so a
 // lost reply or interrupted write leaves earlier recovery instructions intact.
 export async function record(expected: string, path: string, data: object, signal: AbortSignal,
-  before = inspectFiles(signal)) {
+  pass: (signal: AbortSignal) => Promise<ReturnType<typeof inspectFiles>>, before?: ReturnType<typeof inspectFiles>) {
   const form = new FormData()
   form.append('path', path)
   form.append('file', new Blob([JSON.stringify(data, null, 2)]), path.split('/').at(-1))
-  await before.inspect(path, 'absent')
+  await (before ?? await pass(signal)).inspect(path, 'absent')
   await guard(expected, signal)
   signal.throwIfAborted()
   const response = await fetch('/api/file/putFile', { method: 'POST', body: form })
   if (!response.ok || (await response.json()).code !== 0) throw new Error('写入恢复记录失败')
-  const entry = await inspectFiles(signal).inspect(path, 'file')
+  const entry = await (await pass(signal)).inspect(path, 'file')
   if (!entry || !Number.isSafeInteger(entry.updated)) throw new Error('无法确认恢复记录')
   return entry.updated
 }

@@ -1,3 +1,4 @@
+import { desktopReads } from './desktopReads'
 import { bounded } from './discovery'
 import { partition, type Candidate, type DuplicateReport } from './duplicates'
 import { inventory, localReader, metadata } from './workspace'
@@ -7,8 +8,11 @@ export async function checkDuplicates(signal: AbortSignal, progress: (phase: 'in
   const report: DuplicateReport = { time: 0, canceled: false, total: 0, gaps: [], groups: [] }
   const { gaps } = report
   let files: FileInfo[] = []
+  const binding = desktopReads(signal)
   try {
-    const fresh = await inventory(signal, batch => progress('inventory', batch.length), undefined, undefined, gaps)
+    const fresh = await inventory(signal, batch => progress('inventory', batch.length), undefined, undefined, gaps, binding)
+    const local = await binding
+    const stat = (file: FileInfo) => metadata(file, signal, local)
     signal.throwIfAborted()
     files = fresh.files
     report.total = files.length
@@ -19,7 +23,7 @@ export async function checkDuplicates(signal: AbortSignal, progress: (phase: 'in
         gaps.push('路径有歧义 · ' + file.path)
         return
       }
-      const info = await metadata(file, signal).catch(() => undefined)
+      const info = await stat(file).catch(() => undefined)
       signal.throwIfAborted()
       if (!info || info.size == null) gaps.push('无法读取文件大小 · ' + file.path)
       else if (!info.local) gaps.push('本地内容不可用 · ' + file.path)
@@ -35,9 +39,17 @@ export async function checkDuplicates(signal: AbortSignal, progress: (phase: 'in
     })
     const candidates = [...buckets.values()].filter(bucket => bucket.length > 1)
     progress('compare', candidates.reduce((count, bucket) => count + bucket.length, 0))
-    for (const bucket of candidates) await partition(bucket, report, localReader, metadata, signal)
+    const compare = await local?.revalidate()
+    for (const bucket of candidates) {
+      await partition(bucket, report, compare?.open ?? localReader, file => metadata(file, signal, compare), signal)
+    }
+    await local?.revalidate()
   } catch {
-    if (!signal.aborted) gaps.push('无法完整读取资源目录或完成比较')
+    if (!signal.aborted) {
+      report.groups = []
+      files = []
+      gaps.push('无法完整读取资源目录或完成比较')
+    }
   }
   report.time = Date.now()
   report.canceled = signal.aborted
