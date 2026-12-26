@@ -1,8 +1,8 @@
 # Asset Hub for SiYuan
 
-> **Enabling Asset Hub changes where new attachments are saved, even when its tab is closed.**
+> **On SiYuan 3.9.1, enabling Asset Hub changes where new attachments are saved, even when its tab is closed.**
 >
-> In SiYuan 3.9.1, Asset Hub tries to save files you paste, drop or select in the editor under `data/assets/YYYY/MM/` for the current month, for example `data/assets/2026/12/`. If this is unavailable, SiYuan uploads the files as usual. Existing attachments stay in place, including files that SiYuan reuses.
+> Asset Hub tries to save files you paste, drop or select in the editor under `data/assets/YYYY/MM/` for the current month, for example `data/assets/2026/12/`. If this is unavailable, SiYuan uploads the files as usual. Existing attachments stay in place, including files that SiYuan reuses.
 
 [简体中文](README_zh_CN.md)
 
@@ -12,11 +12,11 @@ Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github
 
 ## Install and open
 
-1. Extract `package.zip` into `data/plugins/sy-asset-hub/` in your workspace. Check that the folder directly contains `plugin.json` and `index.js`.
+1. For a manual install, download [`package.zip` from the latest release](https://github.com/CherryGS/sy-asset-hub/releases/latest/download/package.zip). Extract it into `data/plugins/sy-asset-hub/` in your workspace. Check that the folder directly contains `plugin.json` and `index.js`.
 2. Reload SiYuan and enable **Asset Hub** in the list of installed plugins.
 3. Click the folder icon at the top right or search for **Asset Hub** in the command palette.
 
-Asset Hub runs in the desktop app and desktop web interface. **Automatic monthly filing, migration and migration history currently require SiYuan 3.9.1.** On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify the local workspace. Otherwise it uses the SiYuan API.
+Asset Hub requires SiYuan 3.8.5 or later on desktop or in the desktop web interface. **Automatic monthly filing, migration and migration history currently work only with SiYuan 3.9.1.** On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify the local workspace. Otherwise it uses the SiYuan API.
 
 ## Browse and reuse files
 
@@ -29,7 +29,7 @@ Asset Hub runs in the desktop app and desktop web interface. **Automatic monthly
 
 In any view, open **Filters** to narrow the list by file status, type, extension, size, modification date, folder, reference status, source or notebook. For example, paste `assets/2026` into **Folder** and select **Include subfolders** to see files from every month that year.
 
-- **Preview a file.** Hover over its icon to preview supported local images, PDFs, audio, video or text excerpts. Right-click the file and choose **Properties** for details.
+- **Preview a file.** Hover over its icon. For supported files downloaded to the device running SiYuan’s kernel, the limits are 5 MiB for images, 8 MiB for PDFs, 16 MiB for audio or video and 2 MiB for UTF-8 text. Text previews show up to the first 64 KiB. Right-click the file and choose **Properties** for details.
 - **Insert an existing file into a note.** Select a file, press `Ctrl+C` or right-click and choose **Copy asset reference**, then paste into the editor. Hold `Ctrl` or `⌘` while clicking to select several files. To insert a link to an image without embedding it, choose **Copy Markdown link**.
 - **Start from a note.** Right-click an image or attachment link in the editor. Open the **Asset Hub** submenu and choose **Locate file**, **Properties** or **Check references to this file**.
 
@@ -46,8 +46,11 @@ You can also open the **Check** menu on the toolbar and choose **Current file**,
 | `3` | The query finished checking its scope and found three direct references. |
 | `≥3` | Three references were confirmed, but some sources could not be checked. |
 | `—` | No count is available yet. |
+| **New hints** | The index has newer evidence of a reference. Run the check again before relying on the previous zero count. |
 
-Hover over a count to see when the check ran. A count prefixed with **Last:** comes from an earlier check. Each file path has its own count, even when two files have identical content.
+Hover over a count to see when the check ran. **Last:** marks a result from an earlier check. Asset Hub saves check results locally when storage is available. Each file path has its own count, even when two files have identical content.
+
+Filters use existing results and index hints. To find attachments used as title images, run **Check → All assets** first, then choose **Filters → Source → Title image**.
 
 ## Check for unused, missing or duplicate files
 
@@ -72,10 +75,10 @@ When you paste, drop or pick a file in the editor, Asset Hub tries to place new 
 
 Migration moves originals and rewrites references. **Save your notes, finish syncing, then pause editing and synchronization on other devices.** Try one file first. Allow extra disk space roughly equal to the size of the selected files.
 
-1. **Choose the scope.** Right-click a file and choose **Migrate by month** to preview that file alone. For a batch, open the plugin settings. By default, Asset Hub checks only the root of `data/assets/`. To include manually organized folders and older daily folders, enable **Include subfolders** before clicking **Migrate all**. List filters do not limit the batch.
+1. **Choose the scope.** Right-click a file and choose **Migrate by month** to preview that file alone. For a batch, open the plugin settings. By default, Asset Hub checks only the root of `data/assets/`. To include manually organized folders and older daily folders, enable **Include subfolders**. Click **Migrate all** to open the preview. List filters do not limit the batch.
 2. **Review the paths.** The trailing SiYuan ID determines the year and month. For example, `assets/draft-20240528153000-abc1234.png` moves to `assets/2024/05/draft-20240528153000-abc1234.png`. Files already in place need no migration. The preview explains skips such as invalid IDs, destination conflicts, incomplete reference checks and associated OCR or annotation data.
-3. **Review your selection.** Files with zero references are unchecked by default. Encrypted notebooks, external programs and links inside attachments may still rely on old paths. For nested files, **Clean up empty folders** is on by default. It moves folders emptied by this migration and their newly empty parents into the batch backup. Clear it to preserve the folder structure.
-4. **Confirm the migration.** Asset Hub compares copies with the originals byte for byte before rewriting references and again before backing up originals. If you click **Stop migration**, Asset Hub waits for work already submitted to finish. This can include up to 16 files, the entire reference rewrite or up to four folders at the same depth. Stopping does not undo submitted changes.
+3. **Review your selection.** Files with zero references are unchecked by default. Encrypted notebooks, external programs and links inside attachments may still rely on old paths. When eligible files are in subfolders, the preview shows **Clean up empty folders**. This option is checked by default and becomes available when you select a file in a subfolder. It moves folders emptied by this migration and their newly empty parents into the batch backup. Clear it to preserve the folder structure.
+4. **Start the migration.** Click **Confirm migration**. Asset Hub compares copies with the originals byte for byte before rewriting references. It then checks references at both the old and new paths and compares the files again before moving the originals to the backup. If you click **Stop migration**, Asset Hub waits for work already submitted to finish. This can include up to 16 files, the entire reference rewrite or up to four folders at the same depth. There is no automatic rollback.
 
 ### Read reports and locate backups
 
