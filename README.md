@@ -8,6 +8,8 @@
 
 Use a dedicated SiYuan tab to browse attachments, find their references, check for missing or duplicate files, and organize older files by month. Asset Hub covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
 
+Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github.com/famotime/siyuan-assets-manager), a SiYuan community plugin that inspired the design of several Asset Hub features.
+
 ## Install and open
 
 1. Extract `package.zip` into `data/plugins/sy-asset-hub/` in your workspace. Check that the folder directly contains `plugin.json` and `index.js`.

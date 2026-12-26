@@ -8,6 +8,8 @@
 
 在思源的独立页签中浏览附件、查找引用、检查缺失和重复文件，或把旧附件按月整理。管理范围是当前工作空间的 `data/assets/` 及其子目录，不包括笔记本私有资源和外部链接。
 
+部分功能的设计参考了 Quincy Zou 开发的思源社区插件[「资源管家」（siyuan-assets-manager）](https://github.com/famotime/siyuan-assets-manager)，特此致谢。
+
 ## 安装与打开
 
 1. 将 `package.zip` 解压到工作空间的 `data/plugins/sy-asset-hub/`。确认该目录下直接包含 `plugin.json` 和 `index.js`。
