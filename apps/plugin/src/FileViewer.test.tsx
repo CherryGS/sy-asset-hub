@@ -6,18 +6,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { describe, type Asset } from './assets'
 import { Browser } from './Browser'
 import type { Inbox } from './editor'
+import { openFile } from './navigation'
 import { previewContent } from './previewContent'
 import type { UsageService } from './usage'
 
-vi.mock('./navigation', () => ({ canOpen: () => false }))
+vi.mock('./navigation', () => ({ canOpen: () => false, openFile: vi.fn(async () => {}) }))
 vi.mock('./useWorkspace', () => ({ useWorkspace: () => workspace }))
-vi.mock('./previewContent', () => ({
-  previewKind: () => 'text',
+vi.mock('./previewContent', async original => ({
+  ...await original<typeof import('./previewContent')>(),
   previewContent: vi.fn(async (file: Asset) => ({ kind: 'text', text: file.name, truncated: false })),
 }))
 
 const assets = Array.from('ABCDEFGHIJ', (letter, i) =>
-  describe({ path: 'assets/' + letter + '.txt', updated: 10 - i, size: 5, local: true }))
+  describe({ path: 'assets/' + letter + (letter === 'D' ? '.zip' : '.txt'), updated: 10 - i, size: 5, local: true }))
 const workspace = {
   assets, measured: assets.length, complete: true, settled: true,
   sizes: {
@@ -80,7 +81,7 @@ it('browses the multi-selection in list order from the context file without chan
   expect(find('.viewer pre').textContent).toBe('A.txt')
   await key('Escape')
   expect(viewer()).toBeNull()
-  expect(document.activeElement).toBe(row(2))
+  expect(document.activeElement).toBe(row(0))
   expect(find('aside').textContent).toBe(references)
   expect(document.querySelectorAll('.asset[aria-selected=true]')).toHaveLength(3)
   expect(start).not.toHaveBeenCalled()
@@ -108,6 +109,46 @@ it('browses past mounted rows from an unselected hover target and ignores a late
   for (let i = 3; i < 10; i++) await key('ArrowRight')
   expect(find('.viewer pre').textContent).toBe('J.txt')
   act(() => find('[aria-label="退出连续查看"]').click())
-  expect(document.activeElement).toBe(row(1))
+  expect(document.activeElement).toBe(row(9))
   expect(document.querySelectorAll('.asset[aria-selected=true]')).toHaveLength(2)
+})
+
+async function doubleClick(i: number) {
+  for (const [type, detail] of [['click', 1], ['click', 2], ['dblclick', 2]] as const) {
+    await act(async () => { row(i).dispatchEvent(new MouseEvent(type, { bubbles: true, detail })) })
+  }
+}
+
+it('keeps the pre-click multi-selection and focuses the last viewed file on exit', async () => {
+  for (const i of [4, 0, 2]) await key(' ', row(i))
+  await doubleClick(2)
+  expect(viewer().textContent).toContain('2 / 3')
+  await key('ArrowRight')
+  expect(find('.viewer pre').textContent).toBe('E.txt')
+  await key('Escape')
+  expect(document.activeElement).toBe(row(4))
+  expect(document.querySelectorAll('.asset[aria-selected=true]')).toHaveLength(3)
+  expect(openFile).not.toHaveBeenCalled()
+})
+
+it('uses the previous open action for unsupported files, initial read failures and Enter', async () => {
+  await doubleClick(3)
+  expect(viewer()).toBeNull()
+  expect(openFile).toHaveBeenCalledTimes(1)
+  vi.mocked(previewContent).mockRejectedValueOnce(new Error('unreadable'))
+  await doubleClick(1)
+  expect(viewer()).toBeNull()
+  expect(openFile).toHaveBeenCalledTimes(2)
+  await key('Enter', row(0))
+  expect(openFile).toHaveBeenCalledTimes(3)
+})
+
+it('stays in the viewer when later files cannot be previewed', async () => {
+  await doubleClick(2)
+  await key('ArrowRight')
+  expect(viewer().textContent).toContain('D.zip')
+  vi.mocked(previewContent).mockRejectedValueOnce(new Error('unreadable'))
+  await key('ArrowRight')
+  expect(viewer().textContent).toContain('暂时无法预览')
+  expect(openFile).not.toHaveBeenCalled()
 })

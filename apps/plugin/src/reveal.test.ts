@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { catalog, groups, noFilters } from './assets'
 import { noUsageFilters } from './usageFilters'
 import { expandTarget, revealConditions } from './reveal'
-import { layout, revealOffset, rowWindow } from './rows'
+import { layout, revealPosition, rowWindow } from './rows'
 
 const path = 'assets/a/b/file.png'
 const [file] = catalog([{ path, updated: new Date(2026, 5, 1).getTime(), size: 2048 }], [{
@@ -28,9 +28,10 @@ it('expands only the ancestor chain, finds a distant virtual row and leaves a vi
   const folds = expandTarget(tree, 'folder', path, new Set(['assets', 'assets/a', 'assets/a/b', 'assets/ab']))
   expect(folds).toEqual(new Set(['assets/ab']))
   const { rows, offsets } = layout(tree, 'folder', folds)
-  const top = revealOffset(rows, offsets, path, 0, 340)!
+  const { top, index } = revealPosition(rows, offsets, path, 0, 340)!
+  expect(rows[index].file?.path).toBe(path)
   expect(rowWindow(offsets, top, 340).end).toBe(rows.length)
-  expect(revealOffset(rows, offsets, path, top - 20, 340)).toBe(top - 20)
+  expect(revealPosition(rows, offsets, path, top - 20, 340)).toEqual({ top: top - 20, index })
 })
 
 it('prefers an open document and expands one folded occurrence when necessary', () => {

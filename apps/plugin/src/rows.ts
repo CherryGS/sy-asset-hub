@@ -22,13 +22,13 @@ export function viewingSequence(start: string, selected: Asset[], groups: Group[
   if (index >= 0) return { order, index, selectedOnly }
 }
 
-export function revealOffset(rows: Row[], offsets: number[], path: string, top: number, height: number) {
-  let nearest: number | undefined
+export function revealPosition(rows: Row[], offsets: number[], path: string, top: number, height: number) {
+  let nearest: { index: number; top: number } | undefined
   for (const [i, row] of rows.entries()) {
     if (row.file?.path !== path) continue
-    if (offsets[i] >= top && offsets[i + 1] <= top + height) return top
+    if (offsets[i] >= top && offsets[i + 1] <= top + height) return { index: i, top }
     const center = Math.max(0, (offsets[i] + offsets[i + 1] - height) / 2)
-    if (nearest == null || Math.abs(center - top) < Math.abs(nearest - top)) nearest = center
+    if (!nearest || Math.abs(center - top) < Math.abs(nearest.top - top)) nearest = { index: i, top: center }
   }
   return nearest
 }

@@ -95,13 +95,16 @@ function Player({ url, video, fail }: { url: string; video: boolean; fail: () =>
 
 type Content = Awaited<ReturnType<typeof previewContent>>
 
-export function Preview({ file, open, view }: { file: Asset; open: () => void; view?: () => void }) {
+export function Preview({ file, open, view, fallback }: { file: Asset; open: () => void; view?: () => void; fallback?: boolean }) {
   const [content, setContent] = useState<Content>()
   const [url, setUrl] = useState('')
   const [resolution, setResolution] = useState('')
   const [failed, setFailed] = useState(false)
   const fail = useCallback(() => setFailed(true), [])
   const kind = previewKind(file)
+  useEffect(() => {
+    if (fallback && (failed || !kind)) open()
+  }, [fallback, failed, kind, open])
   useEffect(() => {
     if (!kind || failed) return
     const request = new AbortController()

@@ -24,6 +24,7 @@ import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, s
 import { Details, FileIcon, References } from './Details'
 import { NightMenu } from './night/NightMenu'
 import { Preview } from './Preview'
+import { previewKind } from './previewContent'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 import { orderedSelection, resourceLinks } from './resourceLinks'
@@ -37,6 +38,7 @@ const columns: SortKey[] = ['label', 'ext', 'size', 'updated', 'references']
 type FileOverlay = { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
 type FolderOverlay = { kind: 'folder'; path: string; x: number; y: number }
 type Popup = { kind: 'filters' | 'check' | 'summary' | 'duplicates' } | FileOverlay | FolderOverlay
+type BeforeClick = { path: string; selection: Set<string>; inspect?: string; anchor?: string }
 
 function toggle<T>(values: ReadonlySet<T>, key: T) {
   const next = new Set(values)
@@ -145,8 +147,8 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
   }, [pane])
   const [popup, setPopup] = useState<Popup>()
   const [viewer, setViewer] = useState<Sequence>()
-  const sourceRow = useRef<HTMLElement | null>(null)
-  const restoreFocus = useRef(false)
+  const [focusPath, setFocusPath] = useState<string>()
+  const beforeClick = useRef<BeforeClick | undefined>(undefined)
   const migrating = !!state.migration
   if (viewer && (migrating || reveal)) setViewer(undefined)
   useLayoutEffect(() => {
@@ -154,13 +156,6 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
   }, [migrating])
   const root = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (viewer || !restoreFocus.current) return
-    restoreFocus.current = false
-    const row = sourceRow.current
-    const target = row?.isConnected ? row : list.current
-    target?.focus({ preventScroll: true })
-  }, [viewer])
   const timer = useRef<number>(0)
   const opening = useRef<AbortController | null>(null)
   const project = useMemo(() => (data: typeof applied) => {
@@ -346,14 +341,36 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
       showMessage(t('clipboardError'), 3000, 'error')
     }
   }
-  async function activate(file: Asset) {
-    if (file.unavailable) return details(file)
+  function closeViewer(path: string) {
+    setViewer(undefined)
+    setCollapsed(expandTarget(grouped, mode, path, collapsed))
+    setFocusPath(path)
+  }
+  async function activate(file: Asset, doubleClick = false) {
     opening.current?.abort()
+    const prior = doubleClick ? beforeClick.current : undefined
+    beforeClick.current = undefined
+    if (doubleClick) dismiss()
+    if (file.unavailable) return details(file)
     const request = new AbortController()
     opening.current = request
     try {
-      const info = file.local == null ? await sizes.resolve(file) : file
+      const info = file.local == null || (doubleClick && file.size == null) ? await sizes.resolve(file) : file
       if (request.signal.aborted || usage.getSnapshot().availability?.has(file.path)) return
+      if (doubleClick && previewKind(info)) {
+        const previous = prior?.path === file.path ? prior : undefined
+        const scope = previous ? orderedSelection(grouped, actionable(previous.selection, view?.paths)) : selected
+        const sequence = viewingSequence(file.path, scope, grouped, collapsed)
+        if (sequence) {
+          if (previous) {
+            setSelection(previous.selection)
+            setInspect(previous.inspect)
+            anchor.current = previous.anchor
+          }
+          setViewer({ ...sequence, fallback: true })
+          return
+        }
+      }
       const tab = openFile(app, info)
       if (!tab) details(info)
       else await tab
@@ -363,12 +380,10 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
   }
   function preview(file: Asset, event: MouseEvent) {
     if (viewer || file.unavailable || (popup && popup.kind !== 'preview')) return
-    const row = event.currentTarget.closest<HTMLElement>('.asset')
     const icon = event.currentTarget.getBoundingClientRect()
     const rect = root.current!.getBoundingClientRect()
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
-      sourceRow.current = row
       setPopup({ kind: 'preview', file, x: icon.right - rect.left + 4, y: icon.top - rect.top })
     }, 360)
   }
@@ -381,7 +396,6 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
     event.preventDefault()
     event.stopPropagation()
     window.clearTimeout(timer.current)
-    sourceRow.current = event.currentTarget.closest<HTMLElement>('.asset')
     const rect = root.current!.getBoundingClientRect()
     const row = event.currentTarget.getBoundingClientRect()
     const keyboard = !event.clientX && !event.clientY
@@ -421,9 +435,13 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
         aria-selected={active.has(file.path)} aria-current={inspected?.path === file.path} tabIndex={0}
         onClick={event => {
           event.currentTarget.focus()
+          // Both clicks precede dblclick. Keep a single click immediate without losing the viewer scope.
+          if (event.detail === 1) {
+            beforeClick.current = active.size > 1 ? { path: file.path, selection, inspect, anchor: anchor.current } : undefined
+          }
           select(file.path, event.ctrlKey || event.metaKey, event.shiftKey)
         }}
-        onDoubleClick={() => void activate(file)}
+        onDoubleClick={() => void activate(file, true)}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
@@ -518,6 +536,7 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
         </div>
         {/* A fresh inventory also drops thumbnails, even for replacements with identical metadata. */}
         <VirtualRows key={indexedAt} list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
+          focusPath={focusPath} onFocused={() => setFocusPath(undefined)}
           reveal={shown === reveal ? reveal : undefined} onRevealed={waiting || pendingSizes ? undefined : stopReveal}
           onCopy={event => {
             if (!selected.length) return
@@ -560,8 +579,7 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
           : <span>{indexMessage || (state.memoryOnly ? t('memoryOnly') : state.latest.size ? t('loaded') : t('partialHints'))}</span>}
     </footer>
     {batch && convert && <BatchDialog paths={batch} start={convert.batch} close={() => setBatch(undefined)} />}
-    {viewer && <FileViewer sequence={viewer} inventory={byPath} sizes={sizes} open={activate}
-      close={() => { restoreFocus.current = true; setViewer(undefined) }} />}
+    {viewer && <FileViewer sequence={viewer} inventory={byPath} sizes={sizes} open={activate} close={closeViewer} />}
     {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
     {!state.converting && popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
@@ -575,6 +593,7 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
       view={() => {
+        opening.current?.abort()
         dismiss()
         setViewer(viewingSequence(activeFile.path, selected, grouped, collapsed))
       }}

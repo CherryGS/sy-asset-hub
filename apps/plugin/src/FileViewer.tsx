@@ -6,17 +6,17 @@ import { Preview } from './Preview'
 import type { viewingSequence } from './rows'
 import type { SizeQueue } from './sizes'
 
-export type Sequence = NonNullable<ReturnType<typeof viewingSequence>>
+export type Sequence = NonNullable<ReturnType<typeof viewingSequence>> & { fallback?: boolean }
 
 type ViewerProps = {
   sequence: Sequence
   inventory: ReadonlyMap<string, Asset>
   sizes: SizeQueue
-  close: () => void
+  close: (path: string) => void
   open: (file: Asset) => void
 }
 
-function ViewerFile({ file, sizes, open }: Pick<ViewerProps, 'sizes' | 'open'> & { file: Asset }) {
+function ViewerFile({ file, sizes, open, fallback }: Pick<ViewerProps, 'sizes' | 'open'> & { file: Asset; fallback: boolean }) {
   const [info, setInfo] = useState<Asset>()
   useEffect(() => {
     let current = true
@@ -24,12 +24,13 @@ function ViewerFile({ file, sizes, open }: Pick<ViewerProps, 'sizes' | 'open'> &
     return () => { current = false }
   }, [file, sizes])
   if (!info) return <p>{t('reading')}</p>
-  return <Preview file={info} open={() => open(info)} />
+  return <Preview file={info} open={() => open(info)} fallback={fallback} />
 }
 
 export function FileViewer({ sequence, inventory, sizes, close, open }: ViewerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(sequence.index)
+  const [fallback, setFallback] = useState(!!sequence.fallback)
   const path = sequence.order[index]
   const file = inventory.get(path)
   const last = sequence.order.length - 1
@@ -38,6 +39,7 @@ export function FileViewer({ sequence, inventory, sizes, close, open }: ViewerPr
   }, [index])
 
   function step(delta: number) {
+    if (index + delta >= 0 && index + delta <= last) setFallback(false)
     setIndex(i => Math.min(last, Math.max(0, i + delta)))
   }
   return <div className="viewer" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('viewer')}
@@ -45,7 +47,7 @@ export function FileViewer({ sequence, inventory, sizes, close, open }: ViewerPr
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        close()
+        close(path)
       } else if (event.key === 'Tab') {
         const stops = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,[tabindex="0"]')
         const first = stops[0], end = stops[stops.length - 1]
@@ -68,11 +70,11 @@ export function FileViewer({ sequence, inventory, sizes, close, open }: ViewerPr
         <span role="status" title={path}>{index + 1} / {last + 1}</span>
         <button aria-label={t('nextFile')} title={t('nextFile') + ' (→)'} disabled={index === last} onClick={() => step(1)}><ChevronRight /></button>
       </div>
-      <button aria-label={t('closeViewer')} title={t('closeViewer') + ' (Esc)'} onClick={close}><X /></button>
+      <button aria-label={t('closeViewer')} title={t('closeViewer') + ' (Esc)'} onClick={() => close(path)}><X /></button>
     </header>
     <div className="preview">
       {file && !file.unavailable
-        ? <ViewerFile key={path} file={file} sizes={sizes} open={info => { close(); open(info) }} />
+        ? <ViewerFile key={path} file={file} sizes={sizes} fallback={fallback} open={info => { close(path); open(info) }} />
         : <p>{path} · {file?.unavailable ? filterLabel(file.unavailable) : t('previewError')}</p>}
     </div>
   </div>

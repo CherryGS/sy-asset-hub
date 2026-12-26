@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 import type { Group, Mode } from './assets'
-import { layout, mountedRanges, revealOffset, rowWindow, type Row } from './rows'
+import { layout, mountedRanges, revealPosition, rowWindow, type Row } from './rows'
 import type { Reveal } from './editor'
 import { ThumbnailQueue, thumbnailQueue } from './thumbnailQueue'
 
@@ -12,7 +12,9 @@ const MountedRow = memo(function MountedRow({ row, index, render }: { row: Row; 
   return render(row, index)
 })
 
-export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow, onScroll, onCopy, children, reveal, onRevealed }: {
+export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow, onScroll, onCopy, children, reveal, onRevealed, focusPath, onFocused }: {
+  focusPath?: string
+  onFocused?: () => void
   reveal?: Reveal
   onRevealed?: () => void
   groups: Group[]
@@ -46,12 +48,26 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
   useLayoutEffect(() => {
     if (!reveal || reveal.signal.aborted || !height) return
     const node = list.current!
-    const offset = revealOffset(rows, offsets, reveal.file.path, node.scrollTop, height)
-    if (offset == null) return
-    node.scrollTo({ top: offset })
+    const position = revealPosition(rows, offsets, reveal.file.path, node.scrollTop, height)
+    if (!position) return
+    node.scrollTo({ top: position.top })
     setTop(node.scrollTop)
     onRevealed?.()
   }, [list, reveal, rows, offsets, height, onRevealed])
+  // Pin the destination for this render so even a distant row exists before focus moves.
+  const destination = focusPath ? revealPosition(rows, offsets, focusPath, top, height) : undefined
+  useLayoutEffect(() => {
+    if (!focusPath) return
+    const node = list.current!
+    const row = destination && node.querySelector<HTMLElement>(`[data-row="${destination.index}"]`)
+    if (destination && row) {
+      node.scrollTo({ top: destination.top })
+      setTop(node.scrollTop)
+    }
+    const target = row ?? node
+    target.focus({ preventScroll: true })
+    onFocused?.()
+  }, [list, focusPath, destination, onFocused])
   const visible = rowWindow(offsets, top, height, 0)
   useLayoutEffect(() => {
     const ordered = rows.slice(visible.start, end).concat(rows.slice(start, visible.start))
@@ -63,7 +79,7 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
   function spacer(to: number) {
     if (cursor < to) content.push(<div aria-hidden key={'gap:' + to} style={{ height: offsets[to] - offsets[cursor] }} />)
   }
-  const focusedIndex = focus == null ? undefined : positions.get(focus)
+  const focusedIndex = destination?.index ?? (focus == null ? undefined : positions.get(focus))
   for (const range of mountedRanges(rows.length, { start, end }, focusedIndex)) {
     spacer(range.start)
     for (let i = range.start; i < range.end; i++) {
