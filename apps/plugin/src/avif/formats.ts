@@ -7,6 +7,12 @@ function tag(data: DataView, offset: number) {
 
 const srgbChromaticity = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
 
+// PNG stores gAMA and cHRM in units of 1/100000. Encoders can differ
+// by one unit when rounding the same sRGB values.
+function matchesSrgbValue(actual: number, expected: number) {
+  return Math.abs(actual - expected) <= 1;
+}
+
 // Bound both fragmented JPEG profiles and inflated PNG metadata. Qualify
 // ordinary RGB matrix/curve profiles here. The browser owns color conversion.
 const maxProfileBytes = 1024 * 1024;
@@ -109,10 +115,10 @@ async function png(data: DataView<ArrayBuffer>) {
         if (size) pixels = true;
         break;
       case "gAMA":
-        if (size !== 4 || data.getUint32(start) !== 45455) return false;
+        if (size !== 4 || !matchesSrgbValue(data.getUint32(start), 45455)) return false;
         break;
       case "cHRM":
-        if (size !== 32 || srgbChromaticity.some((value, i) => data.getUint32(start + 4 * i) !== value)) return false;
+        if (size !== 32 || !srgbChromaticity.every((value, i) => matchesSrgbValue(data.getUint32(start + 4 * i), value))) return false;
         break;
       case "sRGB":
         if (seen.has("iCCP") || size !== 1 || data.getUint8(start) > 3) return false;

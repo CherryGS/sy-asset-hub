@@ -43,12 +43,28 @@ it("allows a single P3 profile on a still PNG without conflicting sRGB metadata"
   }
 });
 
-function pngChunk(kind: string, payload = "fixture") {
-  const data = new TextEncoder().encode(kind + payload);
+function pngChunk(kind: string, payload = new TextEncoder().encode("fixture")) {
+  const data = new Uint8Array(4 + payload.length);
+  data.set(new TextEncoder().encode(kind));
+  data.set(payload, 4);
   return (data.length - 4).toString(16).padStart(8, "0") +
     Array.from(data, value => value.toString(16).padStart(2, "0")).join("") +
     crc32(data).toString(16).padStart(8, "0");
 }
+
+it("accepts one unit of sRGB rounding in PNG gamma and chromaticities", async () => {
+  function colorChunk(kind: string, ...values: number[]) {
+    const data = new DataView(new ArrayBuffer(values.length * 4));
+    values.forEach((value, i) => data.setUint32(i * 4, value));
+    return pngChunk(kind, new Uint8Array(data.buffer));
+  }
+  const png = (gamma: number, blueY: number) => signature + rgba + colorChunk("gAMA", gamma) +
+    colorChunk("cHRM", 31269, 32899, 63999, 33001, 30000, 60000, 15000, blueY) + rgbaData + end;
+  expect(await sniff(png(45454, 5999))).toBe(true);
+  expect(await sniff(png(45456, 6001))).toBe(true);
+  expect(await sniff(png(45453, 6000))).toBe(false);
+  expect(await sniff(png(45455, 6002))).toBe(false);
+});
 
 it("accepts unknown PNG ancillary chunks on either side of the image data", async () => {
   const credentials = pngChunk("caBX");
