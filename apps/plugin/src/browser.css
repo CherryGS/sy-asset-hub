@@ -304,7 +304,42 @@ button.copy-field {
 .copy-field .copy-status svg { width: 13px; height: 13px; }
 .copy-field:hover .copy-status { color: var(--primary); }
 .menu .copy-field { padding-inline: 7px; }
-.preview { width: 348px; max-height: min(calc(100% - 12px), 372px); overflow-x: hidden; }
+.preview { width: 384px; padding: 9px 11px; overflow-x: hidden; }
+.preview-stage, .preview video, .preview pre {
+  display: block;
+  width: 100%;
+  margin: 2px 0 6px;
+  overscroll-behavior: contain;
+}
+.preview-stage { height: 252px; background: var(--secondary); }
+.zoom-image { overflow: auto; }
+.zoom-image img { display: block; max-width: none; max-height: none; object-fit: contain; }
+.zoom-image.enlarged { cursor: grab; touch-action: none; }
+.zoom-image.enlarged:active { cursor: grabbing; }
+.pdf-page { display: grid; place-items: center; height: 302px; }
+.pdf-page canvas { max-width: 100%; height: 302px; object-fit: contain; }
+.preview video { max-height: 258px; background: black; }
+.playback { display: flex; align-items: center; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.playback input { flex: 1; min-width: 24px; accent-color: var(--primary); cursor: pointer; }
+.playback span { color: var(--quiet); white-space: nowrap; }
+.preview pre {
+  max-height: 266px;
+  padding: 4px 2px;
+  white-space: pre-wrap;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.65;
+  tab-size: 4;
+  user-select: text;
+}
+.preview-tools, .preview-info > div { display: flex; align-items: center; font-size: 12px; }
+.preview-tools { justify-content: center; gap: 6px; color: var(--quiet); }
+.preview-tools > :nth-child(2) { min-width: 48px; justify-content: center; text-align: center; }
+.preview-info > div { justify-content: space-between; gap: 6px; }
+.preview-info > div button { color: var(--quiet); min-height: 24px; padding: 0 5px; }
+.preview-info svg { width: 14px; height: 14px; }
+.preview-info > div button:hover { color: var(--primary); }
+.preview > :not(.preview-info) + .preview-info { border-top: 1px solid var(--border); padding-top: 4px; margin-top: 5px; }
 .preview .copy-value { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .preview .copy-field { margin-inline: -5px; width: calc(100% + 10px); }
 .picture { display: block; min-height: 1px; }

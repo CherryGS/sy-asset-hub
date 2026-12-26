@@ -5,8 +5,12 @@ import { missingLocation, prepareLocation } from './locate'
 
 const supported = new Set([...raster, 'pdf', 'mp4', 'webm', 'mp3', 'wav', 'ogg'])
 
+export function canOpen(file: Asset) {
+  return file.local && supported.has(file.ext)
+}
+
 export function openFile(app: App, file: Asset) {
-  if (!file.local || !supported.has(file.ext)) return
+  if (!canOpen(file)) return
   const path = file.path.split('/').map(encodeURIComponent).join('/')
   return openTab({ app, ...(file.ext === 'pdf' ? { pdf: { path } } : { asset: { path } }) })
 }

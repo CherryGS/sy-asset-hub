@@ -50,15 +50,13 @@ export function FileIcon({ file }: { file: Asset }) {
   return canPreview(file) && file.size! <= 1024 * 1024 ? <Picture file={file} thumbnail /> : <Icon />
 }
 
-export function Details({ file, hover }: { file: Asset; hover: boolean }) {
+export function Details({ file }: { file: Asset }) {
   return <>
     {canPreview(file) && <Picture key={file.path} file={file} />}
-    {hover
-      ? <CopyField label="文件名" value={file.name} />
-      : <dl className="file-fields">
-          <dt>文件名</dt><dd><CopyField label="文件名" value={file.name} /></dd>
-          <dt>资源路径</dt><dd><CopyField label="资源路径" value={file.path} /></dd>
-        </dl>}
+    <dl className="file-fields">
+      <dt>文件名</dt><dd><CopyField label="文件名" value={file.name} /></dd>
+      <dt>资源路径</dt><dd><CopyField label="资源路径" value={file.path} /></dd>
+    </dl>
     <small>{file.category} · {bytes(file.size)} · {date(file.updated)}{file.local === false && ' · 未下载'}</small>
   </>
 }

@@ -10,6 +10,7 @@ import { checking, checkDescription, documentIndex, displayCount, forBrowsing, k
 import type { Notebook, UsageScope, UsageService } from './usage'
 import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, statuses, type UsageFilters } from './usageFilters'
 import { Details, FileIcon, References } from './Details'
+import { Preview } from './Preview'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 import { orderedSelection, resourceLinks } from './resourceLinks'
@@ -152,11 +153,17 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape') dismiss()
     }
+    function hidePreview() {
+      window.clearTimeout(timer.current)
+      setPopup(current => current?.kind === 'preview' ? undefined : current)
+    }
     doc.addEventListener('pointerdown', outside, true)
+    doc.addEventListener('visibilitychange', hidePreview)
     doc.addEventListener('keydown', escape, true)
     return () => {
       window.clearTimeout(timer.current)
       doc.removeEventListener('pointerdown', outside, true)
+      doc.removeEventListener('visibilitychange', hidePreview)
       doc.removeEventListener('keydown', escape, true)
     }
   }, [])
@@ -332,7 +339,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
       change={value => { apply(state.latest); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
     {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
-      copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [popup.file]}
+      open={activate} copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [popup.file]}
       query={busy ? undefined : () => start('current', popup.file)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
@@ -432,9 +439,10 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, close, details, enter, leave, query, copy, selection }: {
+function FilePopup({ popup, close, details, enter, leave, query, copy, selection, open }: {
   popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void
   copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
+  open: (file: Asset) => void
   enter: () => void; leave: () => void
 }) {
   const { kind, file } = popup
@@ -492,9 +500,9 @@ function FilePopup({ popup, close, details, enter, leave, query, copy, selection
       <header onPointerDown={startDrag}>
         属性<button aria-label="关闭属性" onClick={close}><X /></button>
       </header>
-      <div className="property-body"><Details file={info} hover={false} /></div>
+      <div className="property-body"><Details file={info} /></div>
     </>}
-    {kind === 'preview' && <Details file={info} hover />}
+    {kind === 'preview' && <Preview file={info} open={() => { close(); open(info) }} />}
   </div>
 }
 

@@ -171,14 +171,24 @@ export function canPreview(file: Asset) {
 }
 
 export async function imageBlob(path: string, size: number, ext: string, signal: AbortSignal) {
+  const content = await localBytes(path, size, signal)
+  return new Blob([content], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) })
+}
+
+export async function localBytes(path: string, size: number, signal: AbortSignal, limit = size) {
   // Read exactly the enumerated workspace file. The /assets route may fetch cloud data.
+  if (!path.startsWith('assets/') || !path.split('/').every(safeSegment) ||
+    !Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(limit) || limit <= 0) throw new Error()
   const response = await fetch('/api/file/getFile', {
     method: 'POST', body: JSON.stringify({ path: '/data/' + path }),
     headers: { 'Content-Type': 'application/json' }, signal,
   })
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > size) throw new Error()
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > size) {
+    await response.body?.cancel()
+    throw new Error()
+  }
   const reader = response.body.getReader()
-  const content = new Uint8Array(size)
+  const content = new Uint8Array(Math.min(size, limit))
   let offset = 0
   for (;;) {
     const { done, value } = await reader.read()
@@ -187,9 +197,14 @@ export async function imageBlob(path: string, size: number, ext: string, signal:
       await reader.cancel()
       throw new Error()
     }
+    if (limit < size && offset + value.length >= limit) {
+      content.set(value.subarray(0, limit - offset), offset)
+      await reader.cancel()
+      return content
+    }
     content.set(value, offset)
     offset += value.length
   }
   if (offset !== size) throw new Error()
-  return new Blob([content], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) })
+  return content
 }
