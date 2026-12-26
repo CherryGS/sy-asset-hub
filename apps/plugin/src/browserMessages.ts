@@ -2,6 +2,10 @@ import { messages } from './i18n'
 
 export const t = messages({
   flat: ['全部', 'All'],
+  selectResults: ['全选筛选结果', 'Select all matching files'],
+  clearResults: ['取消全选', 'Clear selection'],
+  selectFile: ['选择 {name}', 'Select {name}'],
+  batchAvif: ['批量转换为 AVIF', 'Batch convert to AVIF'],
   folder: ['文件夹', 'Folders'],
   document: ['文档', 'Documents'],
   duplicates: ['重复', 'Duplicates'],

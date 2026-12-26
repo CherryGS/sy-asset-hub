@@ -1,9 +1,10 @@
-import type { APIFormData, EventBus, IEventBusMap, UploadAssetRequestInput } from "siyuan";
+import type { APIFormData, AssetRelinkMappingInput, EventBus, IEventBusMap, UploadAssetRequestInput } from "siyuan";
 import { editorScope } from "../importScope";
 import { managedFiles, reference } from "../managedFile";
 import type { UsageService } from "../usage";
 import { requestPath } from "../usageEvidence";
 import { post } from "../workspace";
+import { batchConversion } from "./batch";
 import { imagePath, manualDuration, replace, type Target } from "./manual";
 import { t } from "./results";
 import { avifName, type AvifOptions } from "./selection";
@@ -48,6 +49,10 @@ async function verify(path: string, signal: AbortSignal, selection?: Selection) 
   }
   const [file] = await managedFiles([target], signal);
   if (file?.path !== path) throw new Error("Ambiguous asset");
+  return localSize(path, signal);
+}
+
+async function localSize(path: string, signal: AbortSignal) {
   const stat = await post("/api/asset/statAsset", { path }, signal);
   if (!stat || stat.downloaded === false || !Number.isSafeInteger(stat.size) || stat.size <= 0) throw new Error("Unavailable asset");
   return stat.size;
@@ -62,8 +67,7 @@ async function readAsset(path: string, signal: AbortSignal, selection?: Selectio
   return bytes;
 }
 
-async function convert(selection: Selection, signal: AbortSignal, deadline: number, quality: number) {
-  const { path } = selection;
+async function convert(path: string, signal: AbortSignal, deadline: number, quality: number, selection?: Selection) {
   const read = new AbortController();
   const timeout = setTimeout(() => read.abort(), Math.max(0, deadline - performance.now()));
   const name = path.slice(path.lastIndexOf("/") + 1);
@@ -84,10 +88,25 @@ async function convert(selection: Selection, signal: AbortSignal, deadline: numb
 }
 
 export function conversionActions(bus: EventBus, usage: UsageService, options: () => AvifOptions, host: Host) {
+  const lifetime = new AbortController();
   let disposed = false;
   let button: HTMLElement | undefined;
   let menuVersion = 0;
   const enabled = () => !disposed && options().manual && window.siyuan.config?.readonly === false && !window.siyuan.isPublish;
+
+  async function upload(file: File, signal: AbortSignal) {
+    const form = new FormData() as APIFormData<UploadAssetRequestInput>;
+    form.append("file[]", file);
+    const response = await host.fetchSyncPost("/api/asset/upload", form, undefined, false, signal);
+    if (response.code !== 0) throw new Error("Upload failed");
+    return response.data;
+  }
+
+  async function relink(mappings: AssetRelinkMappingInput[], dryRun: boolean, signal: AbortSignal) {
+    const response = await host.fetchSyncPost("/api/asset/relinkAsset", { mappings, dryRun }, undefined, false, signal);
+    if (response.code !== 0) throw new Error("Relink failed");
+    return response.data;
+  }
 
   function action(selection: Selection) {
     const label = t("转换为 AVIF", "Convert to AVIF");
@@ -112,25 +131,17 @@ export function conversionActions(bus: EventBus, usage: UsageService, options: (
         signal.addEventListener("abort", stopProgress, { once: true });
         const result = await replace({ ...selection, current: () => !signal.aborted && current() }, {
           touched,
-          convert: () => convert(selection, signal, deadline, q),
-          async upload(file) {
-            const form = new FormData() as APIFormData<UploadAssetRequestInput>;
-            form.append("file[]", file);
-            const response = await host.fetchSyncPost("/api/asset/upload", form, undefined, false, signal);
-            if (response.code !== 0) throw new Error("Upload failed");
-            return response.data;
-          },
+          convert: () => convert(path, signal, deadline, q, selection),
+          upload: file => upload(file, signal),
           async matches(asset, file) {
             const bytes = await readAsset(asset, signal, asset === path ? selection : undefined);
             if (bytes.length !== file.size) return false;
             const expected = new Uint8Array(await file.arrayBuffer());
             return bytes.every((value, index) => value === expected[index]);
           },
-          async relink(destination, dryRun) {
+          relink(destination, dryRun) {
             const mappings = [{ oldPath: requestPath(path)!, newPath: requestPath(destination)! }];
-            const response = await host.fetchSyncPost("/api/asset/relinkAsset", { mappings, dryRun }, undefined, false, signal);
-            if (response.code !== 0) throw new Error("Relink failed");
-            return response.data;
+            return relink(mappings, dryRun, signal);
           },
         }, notice);
         clearTimeout(timer);
@@ -177,8 +188,11 @@ export function conversionActions(bus: EventBus, usage: UsageService, options: (
   bus.on("open-menu-image", menu);
   return {
     resource,
+    enabled,
+    batch: batchConversion(usage, lifetime.signal, { enabled, options, localSize, convert, upload, readAsset, relink }),
     stop() {
       disposed = true;
+      lifetime.abort();
       bus.off("open-menu-image", menu);
       button?.remove();
     },

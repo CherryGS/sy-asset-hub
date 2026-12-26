@@ -1,8 +1,11 @@
+import { BatchDialog, type LibraryConversion } from './BatchDialog'
+import { selectRange } from './listSelection'
 import type { ResourceAction } from './avif/action'
+import { imageExtension } from './avif/manual'
 import { fileCount, filterLabel, t } from './browserMessages'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, FolderInput, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
-import { showMessage, type App } from 'siyuan'
+import type { App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
 import { checkRequested, type Inbox, type Reveal } from './editor'
@@ -25,6 +28,8 @@ import { CopyField } from './CopyField'
 import { orderedSelection, resourceLinks } from './resourceLinks'
 
 const modes = [['flat', List], ['folder', Folders], ['document', FileText], ['duplicates', Files]] as const
+const disabled = () => false
+const noop = () => () => {}
 type Filters = FileFilters & UsageFilters
 const noFilters: Filters = { ...noFileFilters, ...noUsageFilters }
 const columns: SortKey[] = ['label', 'ext', 'size', 'updated', 'references']
@@ -51,7 +56,12 @@ function readPane() {
   return { open: true, width: 262 }
 }
 
-export function Browser({ app, title, usage, inbox, convert }: { convert?: ResourceAction; app: App; title: string; usage: UsageService; inbox: Inbox }) {
+export function Browser({ app, title, usage, inbox, convert, showMessage }: {
+  convert?: LibraryConversion; app: App; title: string; usage: UsageService; inbox: Inbox
+  showMessage: typeof import('siyuan').showMessage
+}) {
+  const enabled = useSyncExternalStore(convert?.subscribe ?? noop, convert?.enabled ?? disabled)
+  const [batch, setBatch] = useState<string[]>()
   const { assets, hints, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
     reveal, setReveal } = useWorkspace(inbox, usage)
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
@@ -105,6 +115,7 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
   const [collapsed, setCollapsed] = useState(new Set<string>())
   const [sort, setSort] = useState<SortKey>('updated')
   const [asc, setAsc] = useState(false)
+  const anchor = useRef<string | undefined>(undefined)
   const [selection, setSelection] = useState(new Set<string>())
   const [inspect, setInspect] = useState<string>()
   const sizeFilter = filters.unknownSize || !!(!sizeError && (filters.minimum || filters.maximum))
@@ -167,8 +178,25 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
     const current = [...active].at(-1)
     return inspected ?? selected.find(file => file.path === current)
   }, [active, selected, inspected])
-  function select(path: string, multiple: boolean) {
-    const next = changeSelection(active, path, multiple, view?.context)
+  const unsettled = waiting || pendingSizes || !!sizeError || !!dateError
+  const allSelected = files.length > 0 && selected.length === files.length
+  const selectLabel = t(allSelected ? 'clearResults' : 'selectResults')
+  useLayoutEffect(() => { anchor.current = undefined }, [mode, search, filters, sort, asc])
+  function selectAll(clear: boolean) {
+    if (unsettled) return
+    anchor.current = undefined
+    setSelection(clear ? new Set() : new Set(files.map(file => file.path)))
+  }
+  function select(path: string, multiple: boolean, shift = false, checkbox = false) {
+    if (mode === 'flat' && shift && !unsettled) {
+      const range = selectRange(files, anchor.current, path, multiple ? active : undefined)
+      if (range) {
+        setSelection(range)
+        return
+      }
+    }
+    anchor.current = path
+    const next = changeSelection(active, path, multiple || checkbox, view?.context)
     setInspect(next.inspect)
     setSelection(next.selection)
   }
@@ -281,7 +309,10 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
     checkRequested(request, usage, byPath.keys(), partial, showMessage)
   })
   useLayoutEffect(() => {
-    if (shown) onShown(shown)
+    if (shown) {
+      anchor.current = shown.file.path
+      onShown(shown)
+    }
   }, [shown])
 
   function stopReveal() {
@@ -375,20 +406,28 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
         aria-selected={active.has(file.path)} aria-current={inspected?.path === file.path} tabIndex={0}
         onClick={event => {
           event.currentTarget.focus()
-          select(file.path, event.ctrlKey || event.metaKey)
+          select(file.path, event.ctrlKey || event.metaKey, event.shiftKey)
         }}
         onDoubleClick={() => void activate(file)}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
             event.stopPropagation()
-            if (event.key === ' ') select(file.path, true)
+            if (event.key === ' ') select(file.path, event.ctrlKey || event.metaKey, event.shiftKey, true)
             else if (event.altKey) details(file)
             else void activate(file)
           }
         }}
         onContextMenu={event => contextMenu(event, { kind: 'menu', file })}>
         <div className="filename" style={{ paddingLeft: documentGroup ? 48 : 10 + Math.min(80, depth * 16 + (group.key ? 20 : 0)) }}>
+          {mode === 'flat' && <input className="file-check" type="checkbox" checked={active.has(file.path)}
+            aria-label={t('selectFile', { name: file.label })} tabIndex={-1} readOnly
+            onDoubleClick={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              event.currentTarget.closest<HTMLElement>('.asset')?.focus({ preventScroll: true })
+              select(file.path, event.ctrlKey || event.metaKey, event.shiftKey, true)
+            }} />}
           <span className="file-icon" onMouseEnter={event => preview(file, event)} onMouseLeave={leave}
             title={file.unavailable && (file.observed ? filterLabel(file.unavailable) + ' · ' + date(file.observed) : t('refilter'))}>
             {file.unavailable === '缺失' ? <FileWarning className="missing-icon" role="img" aria-label={filterLabel('缺失')} />
@@ -407,8 +446,22 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
   const report = state.duplicates
   const comparing = busy && state.scope === 'duplicates'
   const references = inspected ? [inspected] : selected
+  const modal = !!state.migration || !!batch
+  const multiple = mode === 'flat' && selected.length > 1
+  const showBatch = multiple && enabled && selected.some(file => imageExtension.test(file.path))
+  const canBatch = showBatch && !unsettled && !busy && !state.converting && !modal
+  function openBatch() {
+    if (!canBatch || !convert?.enabled()) return
+    dismiss()
+    setBatch(selected.map(file => file.path))
+  }
+  function menuAction(file: Asset) {
+    if (popup?.kind !== 'menu' || busy || state.converting) return
+    if (multiple && active.has(file.path)) return canBatch ? { label: t('batchAvif'), click: openBatch } : undefined
+    if (!file.unavailable && sizes.merge(file).local !== false) return convert?.resource(file.path)
+  }
   return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
-    <nav inert={!!state.migration}>
+    <nav inert={modal}>
       {modes.map(([value, Icon]) => <button key={value} title={t(value)} aria-label={t(value)}
         aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{t(value)}</span></button>)}
       <div className="search"><Search /><input type="text" aria-label={t('search')} placeholder={t('search')} value={search}
@@ -423,16 +476,30 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
         onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>{t('check')}</span></button>
       <button title={t('hints')} aria-label={t('hints')} aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
-    <div className="body" inert={!!state.migration}>
-      <div className="table">
+    <div className="body" inert={modal}>
+      <div className="table" onKeyDown={event => {
+        if (mode !== 'flat' || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'a') return
+        if (!(event.target as Element).closest('.rows,.file-check')) return
+        event.preventDefault()
+        event.stopPropagation()
+        selectAll(false)
+      }}>
         <div className="grid-row headings">
-          {columns.map(key => <button key={key}
-            title={key === 'references' ? t('countHelp') : undefined}
-            onClick={() => {
-            apply(state)
-            setAsc(key === sort ? !asc : key === 'label' || key === 'ext')
-            setSort(key)
-          }}>{t(key)}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
+          {columns.map(key => {
+            const heading = <button key={key} title={key === 'references' ? t('countHelp') : undefined}
+              onClick={() => {
+                apply(state)
+                setAsc(key === sort ? !asc : key === 'label' || key === 'ext')
+                setSort(key)
+              }}>{t(key)}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>
+            if (mode !== 'flat' || key !== 'label') return heading
+            return <div className="select-results" key={key}>
+              <input className="file-check" type="checkbox" title={selectLabel} aria-label={selectLabel}
+                checked={allSelected} disabled={!files.length || unsettled} onChange={() => selectAll(allSelected)}
+                ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected }} />
+              {heading}
+            </div>
+          })}
         </div>
         <VirtualRows list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
           reveal={shown === reveal ? reveal : undefined} onRevealed={waiting || pendingSizes ? undefined : stopReveal}
@@ -456,9 +523,10 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
         status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
-    <footer inert={!!state.migration}><span>{(loading || pendingSizes) && t('provisional') + ' '}{view
+    <footer inert={modal}><span>{(loading || pendingSizes) && t('provisional') + ' '}{view
       ? t('duplicateTotal', { matches: view.paths.size, shown: view.paths.size + view.context.size })
       : fileCount(files.length)}{selected.length > 0 && ' · ' + t('selected', { n: selected.length })}{total && ' · ' + total}</span>
+      {showBatch && <button className="batch-open" disabled={!canBatch} onClick={openBatch}>{t('batchAvif')}</button>}
       {scan && !complete && !!assets.length && <span role="status">{t('sizeProgress', { done: measured, total: assets.length })}
         {pendingSizes && ' · ' + t(sizeFilter ? 'applyFilter' : 'applySort')}</span>}
       {(sizeError || dateError) && <span role="alert">{t('invalidRange', { error: sizeError || dateError })}</span>}
@@ -475,6 +543,7 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
             ? undefined : { kind: state.scope === 'duplicates' ? 'duplicates' : 'summary' })}>{summary}</button>
           : <span>{indexMessage || (state.memoryOnly ? t('memoryOnly') : state.latest.size ? t('loaded') : t('partialHints'))}</span>}
     </footer>
+    {batch && convert && <BatchDialog paths={batch} start={convert.batch} close={() => setBatch(undefined)} />}
     {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
     {!state.converting && popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
@@ -487,8 +556,7 @@ export function Browser({ app, title, usage, inbox, convert }: { convert?: Resou
     {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
-      conversion={popup.kind === 'menu' && !busy && !state.converting && !activeFile.unavailable && sizes.merge(activeFile).local !== false
-        ? convert?.(activeFile.path) : undefined}
+      conversion={menuAction(activeFile)}
       migrate={busy || state.converting || activeFile.unavailable || sizes.merge(activeFile).local === false ? undefined : () => {
         dismiss()
         void usage.previewMigration({ path: activeFile.path })

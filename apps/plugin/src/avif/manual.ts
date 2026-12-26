@@ -1,15 +1,16 @@
-import type { AssetReferencesData, AssetUploadData } from "siyuan";
+import type { AssetReferencesData, AssetRelinkItemResult, AssetUploadData } from "siyuan";
 import { reference } from "../reference";
 import { matches, noteTypes, requestPath } from "../usageEvidence";
 import { t, savings, type Notice } from "./results";
 import type { AvifOptions, Outcome } from "./selection";
 
 export const manualDuration = 30_000;
+export const imageExtension = /\.(?:png|jpe?g|jpe|jfif|pjp|pjpeg|webp)$/i;
 
 export function imagePath(raw: string) {
   const asset = reference(raw);
   if (asset && !asset.box && requestPath(asset.decoded) && !asset.decoded.includes("%") &&
-      /\.(?:png|jpe?g|jpe|jfif|pjp|pjpeg|webp)$/i.test(asset.decoded)) return asset.decoded;
+      imageExtension.test(asset.decoded)) return asset.decoded;
 }
 
 export interface Target {
@@ -18,7 +19,7 @@ export interface Target {
   current(): boolean;
 }
 
-interface Operations {
+export interface Operations {
   convert(): Promise<{ file: File; candidate: File } | Exclude<Outcome, File>>;
   upload(file: File): Promise<AssetUploadData>;
   touched: Set<string>;
@@ -26,7 +27,7 @@ interface Operations {
   relink(destination: string, dryRun: boolean): Promise<AssetReferencesData>;
 }
 
-function destination(data: AssetUploadData, name: string) {
+export function destination(data: AssetUploadData, name: string) {
   const upload = data.succFiles?.[0];
   if (data.errFiles?.length || data.failedFiles?.length || data.succFiles?.length !== 1 ||
       upload?.index !== 0 || upload.name !== name || !data.succMap ||
@@ -36,20 +37,26 @@ function destination(data: AssetUploadData, name: string) {
   if (asset && !asset.box && path && requestPath(path) && !path.includes("%") && /\.avif$/i.test(path)) return path;
 }
 
-function references(data: AssetReferencesData, target: Target, path: string, dryRun: boolean) {
+export function verifiedReferences(item: AssetRelinkItemResult | undefined, source: string, newPath: string, dryRun: boolean) {
   // The batch form reports per-mapping preflight failures. Updated counts
   // file writes, including bookkeeping, rather than reference locations.
-  const item = data.items?.[0];
-  if (data.dryRun !== dryRun || data.items?.length !== 1 || item?.ok !== true || item.reason ||
-      item.oldPath !== requestPath(target.path) || item.newPath !== requestPath(path) ||
+  if (item?.ok !== true || item.reason ||
+      item.oldPath !== requestPath(source) || item.newPath !== newPath ||
       !Array.isArray(item.references) || item.references.some(ref =>
-        ref.oldPath !== target.path || ref.relinkable !== true || !ref.type) ||
+        ref?.oldPath !== source || ref.relinkable !== true || ref.reason || !ref.type) ||
       (!dryRun && (!Number.isSafeInteger(item.updated) || item.updated < 1))) return;
-  const inventory = new Set([target.path]);
+  const inventory = new Set([source]);
   const references = item.references.filter(ref => ref.type !== "ocr" && ref.type !== "annotation-file");
-  if (references.some(ref => !matches(target.path, ref, inventory) ||
+  if (references.some(ref => !matches(source, ref, inventory) ||
     !(noteTypes.has(ref.type) ? ref.notebook && ref.rootID :
       (ref.type === "av-asset" || ref.type === "av-url") && ref.avID && ref.valueID))) return;
+  return references;
+}
+
+function references(data: AssetReferencesData, target: Target, path: string, dryRun: boolean) {
+  if (data.dryRun !== dryRun || data.items?.length !== 1) return;
+  const references = verifiedReferences(data.items[0], target.path, requestPath(path)!, dryRun);
+  if (!references) return;
   const editor = target.editor;
   if (editor && !references.some(ref => ref.type === "link" && ref.notebook === editor.notebook &&
     ref.rootID === editor.rootID && ref.blockID === editor.blockID && imagePath(ref.reference) === target.path)) return 0;

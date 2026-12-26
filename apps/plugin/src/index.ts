@@ -77,6 +77,7 @@ export default class AssetHubPlugin extends Plugin {
     }, settings?.get)
     const usage = this.usage = new UsageService()
     const actions = settings && conversionActions(this.eventBus, usage, settings.get, { confirm, fetchSyncPost, showMessage, hideMessage })
+    const conversion = actions && settings && { ...actions, subscribe: settings.subscribe }
     this.stopConversions = actions?.stop
     this.setting = pluginSetting(Setting, showMessage, settings, { usage, open: async () => {
       const tab = await open()
@@ -88,7 +89,7 @@ export default class AssetHubPlugin extends Plugin {
         // A restored tab may retain the title from the previous host language.
         if (this.tab.title !== displayName) this.tab.updateTitle(displayName)
         tabs.get(this.element)?.unmount()
-        tabs.set(this.element, mountTab(this.element, displayName, app, usage, actions?.resource, filters?.subscribe))
+        tabs.set(this.element, mountTab(this.element, displayName, app, usage, conversion, filters?.subscribe))
       },
       destroy() {
         tabs.get(this.element)?.unmount()

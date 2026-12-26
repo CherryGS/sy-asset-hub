@@ -455,13 +455,22 @@ export class UsageService {
   }
 
   // A lost upload/relink reply can still mean the kernel committed a write.
-  async withConversion(work: (signal: AbortSignal, touched: Set<string>) => Promise<void>) {
-    const { signal } = this.lifetime
+  async withConversion(work: (signal: AbortSignal, touched: Set<string>) => Promise<void>, cancel?: AbortSignal) {
+    const signal = cancel ? AbortSignal.any([cancel, this.lifetime.signal]) : this.lifetime.signal
     if (signal.aborted || this.active || this.snapshot.migration || this.snapshot.converting) return false
     const touched = new Set<string>()
     this.update({ converting: true })
     try {
-      await this.restored
+      // A tab may dismiss its review while workspace identity is still loading.
+      await new Promise<void>(resolve => {
+        if (signal.aborted) return resolve()
+        const finish = () => {
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        signal.addEventListener('abort', finish, { once: true })
+        void this.restored.then(finish)
+      })
       if (!signal.aborted) await work(signal, touched)
       return true
     } finally {
