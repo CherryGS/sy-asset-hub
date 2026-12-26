@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import { Elapsed, ProgressPanel } from './Lookup'
 import { bytes } from './format'
 import { defaults, eligible, selection } from './migrationRules'
-import type { Report, Review } from './migration'
+import { folderGroupSize, groupSize, type Report, type Review } from './migration'
 import type { Migration, UsageService } from './usage'
 
 const nested = ({ path }: { path: string }) => path.split('/').length > 2
@@ -92,13 +92,16 @@ function Results({ review, report }: { review: Review; report: Report }) {
       已清理空目录 {cleanup.folders.filter(folder => folder.status === 'moved').length} 个
       {' · '}保留非空目录 {cleanup.folders.filter(folder => folder.status === 'kept').length} 个
       {cleanup.total > cleanup.folders.length && ' · 未检查 ' + (cleanup.total - cleanup.folders.length) + ' 个'}
-      {cleanup.warning && <p role="alert">已停止清理 · {cleanup.warning}。请核对以下两处路径。
-        <code>{cleanup.folders.at(-1)?.source}</code><code>{cleanup.folders.at(-1)?.backup}</code>
-      </p>}
+      {cleanup.warning && <p role="alert">已停止清理 · {cleanup.warning}。请逐项核对原路径和备份路径。</p>}
     </div>}
     {report.issue && <p role="alert">{report.issue}</p>}
     {done < report.rows.length && <p>未完成的操作可能留下暂存文件、目标副本或部分改写。请对照恢复清单和实际文件检查。</p>}
     <div className="migration-list">
+      {cleanup?.folders.filter(folder => folder.warning).map(folder => <div key={folder.source}>
+        <div><strong role="alert">{folder.warning}</strong>
+          <code>{folder.source}</code><code>{folder.backup}</code>
+        </div>
+      </div>)}
       {report.rows.map(row => <div key={row.path}>
         <div><bdi>{row.path}</bdi><small>→ {targets.get(row.path)}</small>
           {row.status !== 'done' && <small>暂存路径 {review.backup}/stage/{row.path.split('/').at(-1)}</small>}
@@ -131,7 +134,7 @@ export function MigrationDialog({ state, usage }: { state: Migration; usage: Usa
           {running ? '停止迁移' : '取消预览'}
         </button>
       </ProgressPanel>}
-      {running && <><p>请勿编辑或同步。停止不会撤销已提交的操作。</p><Backup review={state.review} /></>}
+      {running && <><p>请勿编辑或同步。每组最多处理 {groupSize} 个文件或 {folderGroupSize} 个同层目录，引用由思源一次性改写。停止后会等待已提交的操作完成并检查目录是否需要恢复，无法撤销已提交的更改。</p><Backup review={state.review} /></>}
       {(state.phase === 'report' || state.phase === 'error') && <div className="migration-actions">
         <button onClick={usage.closeMigration}>关闭</button>
       </div>}

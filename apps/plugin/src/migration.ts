@@ -16,16 +16,21 @@ export type Review = {
   coverage: string
 }
 type Outcome = { path: string; status: 'done' | 'failed' | 'stopped'; reason: string }
-type Folder = { source: string; backup: string; status: 'moved' | 'kept' | 'restored' | 'unknown' }
+type Folder = { source: string; backup: string; status: 'moved' | 'kept' | 'restored' | 'unknown'; warning?: string }
 type Cleanup = { total: number; folders: Folder[]; warning?: string }
 export type Report = { rows: Outcome[]; touched: Set<string>; historyPath?: string; issue?: string; cleanup?: Cleanup }
 type Books = Awaited<ReturnType<typeof readNotebooks>>
 const explain = (error: unknown) => error instanceof Error && error.message || '思源未能完成操作'
 const bookScope = (books: Books) => JSON.stringify([...books.values()].map(book => [book.id, book.encrypted]).sort())
+// Limit outstanding file mutations independently of the two streaming comparisons.
+export const groupSize = 16
+export const folderGroupSize = 4
 const runRoot = '/asset-hub-backups/'
 const original = (row: Eligible) => '/data/' + row.path
 const destination = (row: Eligible) => '/data/' + row.target
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/'))
+
+const depth = (path: string) => path.split('/').length
 
 function vacated(rows: Outcome[]) {
   const folders = new Set<string>()
@@ -36,7 +41,7 @@ function vacated(rows: Outcome[]) {
       folders.add(path)
     }
   }
-  return [...folders].sort((a, b) => b.split('/').length - a.split('/').length)
+  return [...folders].sort((a, b) => depth(b) - depth(a))
 }
 
 // SiYuan lists and stats every sibling for each path check. Balance the
@@ -126,14 +131,16 @@ async function relink(rows: Eligible[], dryRun: boolean, books: Books, signal: A
   return evidence(rows.map(row => row.path), data, books, new Map(rows.map((row, i) => [row.path, mappings[i].newPath])))
 }
 
-export async function executeMigration(review: Review, selected: ReadonlySet<string>, signal: AbortSignal,
-  progress?: Progress, lifetime = signal, cleanup = false): Promise<Report> {
+export async function executeMigration(review: Review, selected: ReadonlySet<string>, stop: AbortSignal,
+  progress?: Progress, lifetime = stop, cleanup = false): Promise<Report> {
+  const signal = AbortSignal.any([stop, lifetime])
   const { files } = selection(review.rows, selected)
   const { workspace: dir, backup } = review
   const manifest = backup + '/manifest.json'
   const report: Report = { rows: [], touched: new Set() }
   if (!files.length) return report
   const folderLimit = cleanup ? files.reduce((sum, row) => sum + row.path.split('/').length - 2, 0) : 0
+  const recordLimit = 4 + 2 * (Math.ceil(files.length / groupSize) + folderLimit)
   const results = new Map(files.map(row => [row.path, {
     path: row.path, status: 'stopped', reason: '尚未执行',
   } as Outcome]))
@@ -155,8 +162,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   async function checkpoint(phase: string, details: object, stop = signal) {
     const before = inspectFiles(stop)
     await requireManifest(before)
-    // Four run-wide records and at most two per original and candidate folder.
-    const folder = backup + '/progress/' + page(step, 4 + 2 * (files.length + folderLimit))
+    const folder = backup + '/progress/' + page(step, recordLimit)
     return record(dir, folder + String(++step).padStart(8, '0') + '.json',
       { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop, before)
   }
@@ -183,29 +189,41 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     }
     return rows.filter(pending)
   }
-  async function checkCopies(rows: Eligible[], label: string) {
-    let checked = 0
-    const show = () => progress?.(label + ' ' + checked + ' / ' + rows.length)
-    if (rows.length) show()
-    // Each comparison holds two body streams. Leave connections available
-    // for metadata checks and the host. Only share the initial directory pass.
-    for (let i = 0; i < rows.length; i += 2) {
-      signal.throwIfAborted()
-      const before = inspectFiles(signal)
-      await Promise.all(rows.slice(i, i + 2).map(async row => {
-        try {
-          const copy = await verify(row, row.target, signal, copies.get(row.path), before)
-          copies.set(row.path, copy)
-        } catch (error) {
-          signal.throwIfAborted()
-          fail(row, explain(error))
-        }
-        checked++
-        show()
-      }))
-    }
-    return rows.filter(pending)
+  // SiYuan 3.9.1 preflight resolves paths without editing references.
+  // Pin identities here, then require byte equality at both write boundaries.
+  async function inspectCopies(group: Eligible[]) {
+    const before = inspectFiles(signal)
+    await perFile(group, async row => {
+      unchanged(row, await before.asset(row.path))
+      const copy = await before.asset(row.target)
+      if (row.size !== copy.size) throw new Error('副本与原件大小不符')
+      copies.set(row.path, copy)
+    })
   }
+
+  async function checkCopies(group: Eligible[], backup = false) {
+    const before = inspectFiles(signal)
+    // Each pair holds two streams. Share only directory evidence within
+    // this read pass, keeping fresh metadata checks before opening files.
+    for (let i = 0; i < group.length; i += 2) {
+      signal.throwIfAborted()
+      await perFile(group.slice(i, i + 2), async row => {
+        unchanged(row, await before.asset(row.path))
+        const copy = copies.get(row.path)!
+        unchanged(copy, await before.asset(row.target))
+        await verify(row, copy, signal)
+      })
+    }
+    signal.throwIfAborted()
+    const after = inspectFiles(signal)
+    await perFile(group.filter(pending), async row => {
+      unchanged(row, await after.asset(row.path))
+      unchanged(copies.get(row.path)!, await after.asset(row.target))
+      if (backup) await after.inspect(saved(row), 'absent')
+    })
+    if (backup) await requireManifest(after)
+  }
+
   // A single failed validation never authorizes moving that source. In
   // particular, an updated count is not evidence of preserved occurrences.
   async function rewrite(rows: Eligible[], dry: boolean) {
@@ -225,6 +243,94 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
 
   // Use an independent signal only for mutations already being submitted.
   const submitted = new AbortController().signal
+  async function groups(rows: Eligible[], label: string, run: (group: Eligible[]) => Promise<void>) {
+    for (let i = 0; i < rows.length; i += groupSize) {
+      const group = rows.slice(i, i + groupSize)
+      progress?.(label + ' · 已处理 ' + i + ' / ' + rows.length + ' · 本组 ' + group.length + ' 项')
+      signal.throwIfAborted()
+      await run(group)
+      signal.throwIfAborted()
+    }
+    if (rows.length) progress?.(label + ' · 已处理 ' + rows.length + ' / ' + rows.length)
+  }
+
+  // Catch inside each task so one rejection cannot release the migration
+  // lock before every submitted operation in this wave has settled.
+  async function perFile(rows: Eligible[], task: (row: Eligible, result: Outcome) => Promise<void>, active = signal) {
+    await Promise.all(rows.map(async row => {
+      if (active.aborted) return
+      const result = results.get(row.path)!
+      try {
+        await task(row, result)
+      } catch (error) {
+        if (!active.aborted) fail(row, result.reason + ' · ' + explain(error))
+      }
+    }))
+    return rows.filter(pending)
+  }
+
+  async function place(group: Eligible[]) {
+    for (const publish of [false, true]) {
+      const before = inspectFiles(signal)
+      group = await perFile(group, async row => {
+        unchanged(row, await before.asset(row.path))
+        await before.vacant(row.target)
+        await before.inspect(stage(row), publish ? 'file' : 'absent')
+      })
+      await requireManifest(before)
+      await guard(dir, signal)
+      // Both kernel endpoints use MkdirAll for missing parents. Each
+      // request owns a distinct filename even in a shared new directory.
+      group = await perFile(group, async (row, result) => {
+        if (publish) {
+          report.touched.add(row.path)
+          report.touched.add(row.target)
+          result.reason = '副本可能已写入目标'
+          await post('/api/file/renameFile', { path: stage(row), newPath: destination(row) }, submitted)
+          result.reason = '已放置副本，尚未改写'
+        } else {
+          result.reason = '暂存结果待核实'
+          await post('/api/file/workspaceCopyFiles', { srcs: [original(row)], destDir: backup + '/stage' }, submitted)
+          result.reason = '已暂存，尚未放置副本'
+        }
+      })
+      signal.throwIfAborted()
+      if (!group.length) return
+    }
+  }
+
+  async function backUp(group: Eligible[]) {
+    const paths = group.map(row => row.path)
+    await checkpoint('before-backup', paths.length === 1 ? { path: paths[0] } : { paths })
+    try {
+      await checkCopies(group, true)
+      await guard(dir, signal)
+      const attempted: Eligible[] = []
+      await perFile(group.filter(pending), async (row, result) => {
+        if (signal.aborted) return
+        attempted.push(row)
+        result.reason = '移动结果未知，请核对原路径与备份'
+        await post('/api/file/renameFile', { path: original(row), newPath: saved(row) }, submitted)
+      }, lifetime)
+      await guard(dir, lifetime)
+      const after = inspectFiles(lifetime)
+      await perFile(attempted, async (row, result) => {
+        await after.inspect(saved(row), 'file')
+        await after.inspect(original(row), 'absent')
+        unchanged(copies.get(row.path)!, await after.asset(row.target))
+        if (pending(row)) {
+          result.status = 'done'
+          result.reason = '已迁移并备份'
+        }
+      }, lifetime)
+    } finally {
+      if (!lifetime.aborted) {
+        const outcomes = paths.map(path => results.get(path)!)
+        await checkpoint('backup-result', outcomes.length === 1 ? { result: outcomes[0] } : { results: outcomes }, lifetime)
+      }
+    }
+  }
+
   async function moveFolder(folder: Folder) {
     const { source, backup } = folder
     const before = inspectFiles(signal)
@@ -272,29 +378,54 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     const paths = vacated(report.rows)
     const result: Cleanup = { total: paths.length, folders: [] }
     report.cleanup = result
-    for (const [index, source] of paths.entries()) {
-      if (signal.aborted || lifetime.aborted) break
-      progress?.('清理空目录 ' + (index + 1) + ' / ' + paths.length)
-      const folder: Folder = { source, backup: backup + '/empty-folders/' + String(index + 1).padStart(8, '0'), status: 'unknown' }
-      result.folders.push(folder)
-      try {
-        if (!await inspectFiles(signal).empty(source)) {
-          folder.status = 'kept'
-          continue
-        }
-        await checkpoint('before-folder', { source, backup: folder.backup })
-        await moveFolder(folder)
-      } catch (error) {
-        result.warning = signal.aborted && folder.status === 'unknown' ? '目录移动结果待核实' : explain(error)
+    for (let start = 0; start < paths.length;) {
+      signal.throwIfAborted()
+      const level = depth(paths[start])
+      const group: Folder[] = []
+      for (const source of paths.slice(start, start + folderGroupSize)) {
+        if (depth(source) !== level) break
+        const index = start + group.length + 1
+        group.push({ source, backup: backup + '/empty-folders/' + String(index).padStart(8, '0'), status: 'unknown' })
       }
-      if (!lifetime.aborted) {
+      progress?.('清理空目录 · 已处理 ' + start + ' / ' + paths.length + ' · 本组 ' + group.length + ' 项')
+      result.folders.push(...group)
+      const before = inspectFiles(signal)
+      await Promise.all(group.map(async folder => {
         try {
-          await checkpoint('folder-result', { folder, warning: result.warning }, lifetime)
+          if (!await before.empty(folder.source)) folder.status = 'kept'
+        } catch (error) { folder.warning = explain(error) }
+      }))
+      const planned = group.filter(folder => folder.status !== 'kept' && !folder.warning)
+      if (planned.length) {
+        const folders = planned.map(({ source, backup }) => ({ source, backup }))
+        try {
+          await checkpoint('before-folder', folders.length === 1 ? folders[0] : { folders })
+          // Every submitted move owns its verification and recovery, even
+          // when another member fails or the user stops the run.
+          await Promise.all(planned.map(async folder => {
+            try {
+              await moveFolder(folder)
+            } catch (error) {
+              folder.warning = lifetime.aborted ? '目录移动结果待核实' : explain(error)
+            }
+          }))
+        } catch (error) {
+          for (const folder of planned) folder.warning = explain(error)
+        }
+      }
+      const warnings = group.filter(folder => folder.warning)
+      if (warnings.length) result.warning = warnings.length + ' 个目录需要核对'
+      if (!lifetime.aborted && (planned.length || warnings.length)) {
+        try {
+          await checkpoint('folder-result', group.length === 1
+            ? { folder: group[0], warning: group[0].warning } : { folders: group }, lifetime)
         } catch {
           result.warning = [result.warning, '未能确认目录处理记录'].filter(Boolean).join(' · ')
+          for (const folder of group) folder.warning ??= '未能确认目录处理记录'
         }
       }
       if (result.warning) break
+      start += group.length
     }
     signal.throwIfAborted()
   }
@@ -325,46 +456,20 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     if (!rows.length) return report
     await inspectFiles(signal).inspect(backup, 'absent')
     recorded = await record(dir, manifest, { workspace: dir, time: Date.now(), mappings }, signal)
-    for (const [index, row] of rows.entries()) {
-      progress?.('放置副本 ' + (index + 1) + ' / ' + rows.length)
-      const result = results.get(row.path)!
-      try {
-        const files = inspectFiles(signal)
-        unchanged(row, await files.asset(row.path))
-        await files.vacant(row.target)
-        await files.inspect(stage(row), 'absent')
-        await requireManifest(files)
-        await guard(dir, signal)
-        signal.throwIfAborted()
-        result.reason = '暂存结果待核实'
-        await post('/api/file/workspaceCopyFiles', { srcs: [original(row)], destDir: backup + '/stage' }, submitted)
-        const fresh = inspectFiles(signal)
-        await requireManifest(fresh)
-        await fresh.inspect(stage(row), 'file')
-        unchanged(row, await fresh.asset(row.path))
-        await fresh.vacant(row.target)
-        await guard(dir, signal)
-        signal.throwIfAborted()
-        report.touched.add(row.path)
-        report.touched.add(row.target)
-        result.reason = '副本可能已写入目标'
-        await post('/api/file/renameFile', { path: stage(row), newPath: destination(row) }, submitted)
-        result.reason = '已放置副本，尚未改写'
-      } catch (error) {
-        signal.throwIfAborted()
-        fail(row, result.reason + ' · ' + explain(error))
-      }
-    }
+    await groups(rows, '放置副本', place)
     progress?.('记录副本放置结果…')
     await checkpoint('copies', { rows: report.rows })
-    rows = await checkCopies(rows.filter(pending), '校验副本内容')
+    await groups(rows.filter(pending), '核对副本路径和元数据', inspectCopies)
+    rows = rows.filter(pending)
     if (rows.length) {
       progress?.('预检引用改写…')
       rows = await rewrite(rows, true)
     }
     if (rows.length) {
       progress?.('复核改写前的引用位置…')
-      rows = await checkCopies(await recheck(rows, false), '改写前复核副本')
+      rows = await recheck(rows, false)
+      await groups(rows, '改写前比对文件内容', checkCopies)
+      rows = rows.filter(pending)
     }
     if (rows.length) {
       progress?.('正在改写引用，请勿编辑或同步…')
@@ -372,31 +477,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       progress?.('重新检查原路径和目标路径…')
       rows = await recheck(rows, true)
     }
-    for (const [i, row] of rows.entries()) {
-      progress?.('核验并备份原件 ' + (i + 1) + ' / ' + rows.length)
-      const result = results.get(row.path)!
-      await checkpoint('before-backup', { path: row.path })
-      try {
-        await verify(row, row.target, signal, copies.get(row.path))
-        const before = inspectFiles(signal)
-        await before.inspect(saved(row), 'absent')
-        await requireManifest(before)
-        await guard(dir, signal)
-        signal.throwIfAborted()
-        result.reason = '移动结果未知，请核对原路径与备份'
-        await post('/api/file/renameFile', { path: original(row), newPath: saved(row) }, submitted)
-        const fresh = inspectFiles(signal)
-        await fresh.inspect(saved(row), 'file')
-        await fresh.inspect(original(row), 'absent')
-        unchanged(copies.get(row.path)!, await fresh.asset(row.target))
-        result.status = 'done'
-        result.reason = '已迁移并备份'
-      } catch (error) {
-        signal.throwIfAborted()
-        fail(row, result.reason + ' · ' + explain(error))
-      }
-      await checkpoint('backup-result', { result })
-    }
+    await groups(rows, '比对文件内容并备份原件', backUp)
     if (folderLimit) await cleanFolders()
   } catch (error) {
     report.issue = signal.aborted ? '已停止，已提交的操作不会撤销' : explain(error)

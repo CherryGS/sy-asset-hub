@@ -22,15 +22,23 @@ For a bulk preview, choose **迁移全部** in SiYuan’s plugin settings. By de
 
 When the preview includes eligible files in subfolders, **清理空目录** (clean up empty folders) is checked by default. After backing up the originals, Asset Hub moves folders emptied by this migration, including manual folders and newly empty parents, into `empty-folders/` in the local backup. Clear this option to leave them in place. The assets root, nonempty folders and unrelated empty folders stay in place.
 
-If content arrives during a folder move, cleanup stops and Asset Hub attempts to restore the folder when the original path is safe and vacant. If a warning appears, check both paths shown in the results and the records under `progress/`.
+Cleanup works from the deepest folders up. If new content arrives during a confirmed move, Asset Hub attempts to restore each affected folder only when its original path is safe and vacant. A warning stops subsequent groups. Check every pair of paths in the results and the records under `progress/`.
 
 Review the proposed paths before confirming. Migration preserves filenames and uses the year and month of a valid trailing SiYuan ID for `assets/YYYY/MM/`. Files already at their destination are counted separately before checking references. The preview explains skips such as missing or invalid IDs, destination conflicts, incomplete checks and associated OCR or annotation data.
 
 Finish syncing, pause editing and synchronization on other devices, and check available disk space before confirming. Encrypted notebooks, external software and links inside attachments may still depend on the old paths. Files with zero confirmed references require individual opt-in.
 
+After placing copies, Asset Hub checks paths, metadata and sizes before SiYuan’s read-only reference preflight. It compares each copy byte for byte with its original before rewriting references and again before backing up the original.
+
+Placement and backup run in groups of up to 16 files. SiYuan rewrites references for all verified files in one request. **停止迁移** stops new migration requests and waits for work already submitted, which may include a file group, the entire rewrite or up to four folder moves at the same depth. Checks, safe folder recovery and progress recording can continue. Stopping cannot undo submitted changes.
+
 Migration rewrites references. Once verified, originals move to `asset-hub-backups/` at the workspace root alongside a recovery manifest. **Backups stay on the device running the kernel, outside SiYuan’s built-in sync, and require roughly one additional copy of the selected files.** New paths, reference updates and removal of old paths participate in normal sync. After an interruption, inspect the manifest, both paths and SiYuan history. Copying an original back alone does not restore its references.
 
 Each run has a separate directory. See `manifest.json` for planned paths, `progress/` for execution records and `originals/` for backed-up files. Larger runs use numbered subfolders. Follow the `backup` path for each file in the manifest and read progress files in numerical order across subfolders. Stopping can leave copies under `stage/` or in dated folders. Check which paths are in use before handling those copies.
+
+In `progress/`, a `before-backup` record lists the planned source paths in `paths`. Its `backup-result` record lists individual outcomes in `results`. Single-file records use `path` and `result`. If a result is missing or uncertain, check the original and backup locations in the manifest.
+
+For folder cleanup, `before-folder` lists planned `source` and `backup` pairs in `folders`. The `folder-result` record lists statuses and warnings in `folders`. Single entries use `source` and `backup` directly before the move and `folder` in the result.
 
 ## Local installation
 

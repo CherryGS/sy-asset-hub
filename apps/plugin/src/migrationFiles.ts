@@ -53,12 +53,9 @@ export function inspectFiles(signal: AbortSignal) {
   async function asset(path: string) {
     const entry = await inspect('/data/' + path, 'file')
     await inspect('/data/' + path + '.sya', 'absent')
-    const stat = await post('/api/asset/statAsset', { path }, signal)
-    const downloaded: unknown = stat?.downloaded
-    if (!stat || (downloaded !== undefined && downloaded !== true) || !Number.isSafeInteger(stat.size) || stat.size < 0
-      || !Number.isSafeInteger(stat.created) || !Number.isSafeInteger(stat.updated)
-      || Math.floor(stat.updated / 1000) !== entry?.updated) throw new Error('本地文件不可用或元数据不一致')
-    return { path, size: stat.size, statUpdated: stat.updated, created: stat.created, local: true }
+    const current = await assetStat(path, signal)
+    if (Math.floor(current.statUpdated / 1000) !== entry?.updated) throw new Error('本地文件元数据不一致')
+    return current
   }
   async function vacant(path: string) {
     await inspect('/data/' + path, 'absent')
@@ -117,20 +114,22 @@ export function unchanged(expected: Identity, actual: Identity) {
   }
 }
 
-export async function verify(source: Identity, target: string, signal: AbortSignal, expected?: Identity,
-  before = inspectFiles(signal)) {
-  unchanged(source, await before.asset(source.path))
-  const copy = await before.asset(target)
-  if (expected) unchanged(expected, copy)
-  // Lazy directory reads start at EOF. Never reuse the pre-read snapshot
-  // or another pair's post-read snapshot to validate these two paths.
-  const after = inspectFiles(signal)
-  if (source.size !== copy.size || !await equal(source, copy, localReader, async file => {
-    const current = await after.asset(file.path)
+async function assetStat(path: string, signal: AbortSignal) {
+  const stat = await post('/api/asset/statAsset', { path }, signal)
+  const downloaded: unknown = stat?.downloaded
+  if (!stat || (downloaded !== undefined && downloaded !== true) || !Number.isSafeInteger(stat.size) || stat.size < 0
+    || !Number.isSafeInteger(stat.created) || !Number.isSafeInteger(stat.updated)) throw new Error('本地文件不可用或元数据不一致')
+  return { path, size: stat.size, statUpdated: stat.updated, created: stat.created, local: true }
+}
+
+// Check each file at its own EOF. The caller repeats directory and identity
+// checks for the whole group once all streams have finished.
+export async function verify(source: Identity, copy: Identity, signal: AbortSignal) {
+  if (!await equal(source, copy, localReader, async file => {
+    const current = await assetStat(file.path, signal)
     unchanged(file.path === source.path ? source : copy, current)
     return current
   }, signal)) throw new Error('副本与原件内容不符')
-  return copy
 }
 
 export async function workspace(signal: AbortSignal) {
