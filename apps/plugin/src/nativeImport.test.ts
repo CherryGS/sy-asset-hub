@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { IAssetUploadDecision, IAssetUploadResult, IEventBusMap, IProtyle } from 'siyuan'
 import { listenForImports } from './nativeImport'
+import { defaults, type Conversion, type Outcome } from './avif/selection'
 import { importNotice } from './monthlyImport'
 
 type Detail = IEventBusMap['before-upload-assets']
@@ -15,12 +16,12 @@ const y = new File(['y'], x.name)
 const fileInput = { kind: 'files' as const, files: [x] }
 const local = { kind: 'local-files' as const, files: [{ path: 'x', size: 1 }] }
 
-function setup(supported = true) {
+function setup(supported = true, settings = defaults, mobile = false) {
   const on = vi.fn()
   const off = vi.fn()
   const notify = vi.fn()
   const arrived = vi.fn()
-  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify, arrived)
+  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify, arrived, () => settings, mobile)
   const before = on.mock.calls[0][1]
   const upload: NonNullable<IProtyle['options']['upload']> = {
     url: '/upload', fieldName: 'file[]', extraData: { custom: 'keep' },
@@ -45,7 +46,7 @@ function setup(supported = true) {
     const detail: Detail = {
       requestId: 'test', signal: controller.signal, protyle: editor,
       input: fileInput, source: 'paste', target: 'editor',
-      respondWith(response) { decision = Promise.resolve(response) },
+      respondWith(response) { expect(decision).toBeUndefined(); decision = Promise.resolve(response) },
       onComplete(callback) { complete = callback },
       ...overrides,
     }
@@ -319,4 +320,127 @@ it('uses compacted result indices and original positions, without relying on nam
   expect(importNotice(result, folder)).toBe(unknown + '（' + last)
   expect(importNotice(result)).toBe(skipped + '（第2项 &lt;x&gt;.png、' + last)
   expect(importNotice({ ...result, succFiles: [] }, folder)).toBe(unknown + '（第2项 &lt;x&gt;.png、' + last)
+})
+
+const optedIn = { ...defaults, picker: true, paste: true }
+const avif = new File(['a'], 'x.avif', { type: 'image/avif' })
+
+function worker(...results: Outcome[]) {
+  const post = vi.fn()
+  const terminate = vi.fn()
+  let finish!: (result: Outcome) => void
+  vi.stubGlobal('Worker', class {
+    onmessage!: (message: { data: Outcome }) => void
+    terminate = terminate
+    postMessage(job: Conversion) {
+      post(job)
+      finish = data => this.onmessage({ data })
+      const result = results.shift()
+      if (result) queueMicrotask(() => finish(result))
+    }
+  })
+  return { post, terminate, finish: (result: Outcome) => finish(result) }
+}
+
+it('directs the final File identities once, preserving mixed order and repeated names', async () => {
+  const { start, form, notify } = setup(true, { ...optedIn, q: 72, save: 15 })
+  const { post, terminate } = worker('failed', avif, 'unknown')
+  const text = new File(['data'], 'data.txt')
+  const request = start({ input: { kind: 'files', files: [x, y, text] } })
+  const decision = await request.decision
+  if (decision?.action !== 'replace' || decision.input.kind !== 'files') throw new Error()
+  const files = decision.input.files
+  expect(files[0]).toBe(x)
+  expect(files[1]).toBe(avif)
+  expect(files[2]).toBe(text)
+  expect(post).toHaveBeenCalledTimes(3)
+  expect(post.mock.calls[1][0]).toMatchObject({ quality: 72, minimumSaving: 15 })
+  expect(terminate).toHaveBeenCalledOnce()
+  expect(form(files)?.assetsDirPath).toBe(folder)
+  expect(form(files)?.assetsDirPath).toBeUndefined()
+  expect(notify.mock.calls[0][0]).toContain('1/2')
+})
+
+it.each(['abort', 'unload', 'overlap', 'stale', 'timeout'])('handles %s during conversion', async kind => {
+  const { start, stop, form, editor, notify } = setup(true, optedIn)
+  const { post, terminate, finish } = worker()
+  const request = start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(post).toHaveBeenCalledOnce()
+  if (kind === 'unload') stop()
+  else if (kind === 'abort') request.controller.abort()
+  else if (kind === 'timeout') await vi.advanceTimersByTimeAsync(3001)
+  else {
+    if (kind === 'overlap') expect(start().decision).toBeUndefined()
+    if (kind === 'stale') editor.block.rootID = notebook
+    finish(avif)
+  }
+  expect(await request.decision).toEqual(kind === 'abort' ? { action: 'cancel' } : { action: 'replace', input: fileInput })
+  expect(terminate).toHaveBeenCalledOnce()
+  expect(form()?.assetsDirPath).toBe(kind === 'timeout' ? folder : undefined)
+  if (kind === 'timeout') expect(notify.mock.calls[0][0]).toContain('超时')
+  else expect(notify).not.toHaveBeenCalled()
+})
+
+it.each(['paste', 'file-picker'] as const)('converts mobile editor %s without placement or monthly notices', async source => {
+  const { start, form, notify, arrived } = setup(true, optedIn, true)
+  const { post } = worker(avif)
+  const request = start({ source, allowedInputKinds: ['files'], requiredFileCount: 1 })
+  const decision = await request.decision
+  expect(post).toHaveBeenCalledOnce()
+  expect(decision?.action === 'replace' && decision.input.files[0]).toBe(avif)
+  expect(form([avif])).toEqual({ custom: 'keep' })
+  await request.finish('assets/x.avif')
+  expect(notify).toHaveBeenCalledOnce()
+  expect(arrived).not.toHaveBeenCalled()
+})
+
+it('leaves constrained multi-file pickers, drop, paths and non-editor requests native on mobile', async () => {
+  const { start, fetch, notify } = setup(true, optedIn, true)
+  const { post } = worker()
+  const bypass: Partial<Detail>[] = [
+    { source: 'file-picker', requiredFileCount: 2, input: { kind: 'files', files: [x, y] } },
+    { source: 'drop' }, { source: 'paste', input: local }, { target: 'background' },
+    { allowedInputKinds: ['local-files'] }, { requiredFileCount: 2 },
+  ]
+  for (const overrides of bypass) {
+    const request = start(overrides)
+    expect(request.decision).toBeUndefined()
+    await request.finish()
+  }
+  expect(fetch).not.toHaveBeenCalled()
+  expect(notify).not.toHaveBeenCalled()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each(['private', 'custom', 'unknown', 'desktop-picker', 'drop', 'accept', 'unsupported'])('skips conversion for %s', async kind => {
+  const { start, box, upload, fetch } = setup(kind !== 'unsupported', optedIn)
+  const { post } = worker()
+  if (kind === 'private') box.encrypted = true
+  if (kind === 'custom') upload.extraData = { assetsDirPath: 'assets/elsewhere' }
+  if (kind === 'unknown') fetch.mockRejectedValueOnce(new Error())
+  if (kind === 'accept') upload.accept = '.png'
+  const request = start({ source: kind === 'drop' ? 'drop' : kind === 'desktop-picker' ? 'file-picker' : 'paste' })
+  await request.decision
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('keeps monthly filing if the worker cannot start', async () => {
+  const { start, form } = setup(true, optedIn)
+  vi.stubGlobal('Worker', undefined)
+  expect(await start().decision).toEqual({ action: 'replace', input: fileInput })
+  expect(form()?.assetsDirPath).toBe(folder)
+})
+
+it('keeps completed selections when the remainder times out', async () => {
+  const { start, form } = setup(true, optedIn)
+  const { post } = worker(avif)
+  const request = start({ input: { kind: 'files', files: [x, y] } })
+  await vi.advanceTimersByTimeAsync(3001)
+  expect(post).toHaveBeenCalledTimes(2)
+  const decision = await request.decision
+  if (decision?.action !== 'replace' || decision.input.kind !== 'files') throw new Error()
+  expect(decision.input.files[0]).toBe(avif)
+  expect(decision.input.files[1]).toBe(y)
+  expect(form(decision.input.files)?.assetsDirPath).toBe(folder)
 })

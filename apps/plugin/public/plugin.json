@@ -5,7 +5,7 @@
   "version": "0.1.3",
   "minAppVersion": "3.8.5",
   "backends": ["all"],
-  "frontends": ["desktop", "desktop-window", "browser-desktop"],
+  "frontends": ["desktop", "desktop-window", "browser-desktop", "mobile", "browser-mobile"],
   "disabledInPublish": true,
   "icon": "icon.png",
   "displayName": { "default": "Asset Hub", "zh-CN": "资源中心" },

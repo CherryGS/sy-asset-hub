@@ -20,6 +20,8 @@ function fixture(t) {
   const manifest = JSON.parse(readFileSync(new URL("../apps/plugin/public/plugin.json", import.meta.url)));
   const pkg = JSON.parse(readFileSync(new URL("../apps/plugin/package.json", import.meta.url)));
   mkdirSync(distribution);
+  writeFileSync(join(distribution, "avif-worker.js"), "worker");
+  writeFileSync(join(distribution, "LICENSE-avif.txt"), "notice");
   writeFileSync(join(distribution, "index.js"), "module.exports = Plugin");
   writeFileSync(join(distribution, "icon.png"), icon);
   writeFileSync(join(distribution, "plugin.json"), JSON.stringify(manifest));
@@ -40,7 +42,7 @@ test("the package is deterministic and has only the runtime, docs and notices at
   assert.equal(first.sha256, second.sha256);
   const files = unzipSync(readFileSync(first.path));
   assert.deepEqual(Object.keys(files).sort(), [
-    "LICENSE", "README.md", "README_zh_CN.md", "icon.png", "index.js", "plugin.json", "third-party-runtime.txt",
+    "LICENSE", "LICENSE-avif.txt", "README.md", "README_zh_CN.md", "avif-worker.js", "icon.png", "index.js", "plugin.json", "third-party-runtime.txt",
   ]);
   assert.deepEqual(JSON.parse(Buffer.from(files["plugin.json"])), manifest);
   assert.deepEqual(Buffer.from(files[manifest.icon]), icon);

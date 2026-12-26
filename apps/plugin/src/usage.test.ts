@@ -128,6 +128,34 @@ function host() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('plugin usage service', () => {
+  it('excludes other operations and clears persisted evidence even if a conversion loses the reply', async () => {
+    const { lookup, storage } = host()
+    const service = new UsageService()
+    const pending = service.start('current', [path])
+    const work = vi.fn()
+    expect(await service.withConversion(work)).toBe(false)
+    await pending
+    expect(service.getSnapshot().latest.has(path)).toBe(true)
+    const converting = service.withConversion(async (_, touched) => {
+      expect(service.getSnapshot().converting).toBe(true)
+      expect(await service.withConversion(work)).toBe(false)
+      await service.start('current', [other])
+      await service.previewMigration()
+      await service.migrationHistory()
+      expect(service.getSnapshot().migration).toBeUndefined()
+      expect(lookup).toHaveBeenCalledOnce()
+      touched.add(path)
+      throw new Error('lost reply')
+    })
+    await expect(converting).rejects.toThrow('lost reply')
+    expect(service.getSnapshot()).toMatchObject({ converting: false, revision: 1 })
+    expect(service.getSnapshot().latest.has(path)).toBe(false)
+    expect([...storage.values()]).toEqual(['[]'])
+    expect(work).not.toHaveBeenCalled()
+    service.dispose()
+    expect(await service.withConversion(work)).toBe(false)
+  })
+
   it('reports discovery separately from the supported lookup count and makes a single fresh batch request', async () => {
     const { lookup } = host()
     const service = new UsageService()

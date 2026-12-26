@@ -8,7 +8,7 @@ From the repository root, `pnpm build` builds and **updates the installed plugin
 Use `pnpm build:test` for `E:\Data\SYTest`, or `pnpm build "D:\My Workspace"` to select another existing workspace.
 Pass the workspace root containing `conf` and `data`. Reload SiYuan after deployment and enable Asset Hub on first install.
 
-Deployment updates only `index.js`, `plugin.json`, `icon.png`, `LICENSE` and the two readmes inside `data/plugins/sy-asset-hub`.
+Deployment updates only `index.js`, `avif-worker.js`, `LICENSE-avif.txt`, `plugin.json`, `icon.png`, `LICENSE` and the two readmes inside `data/plugins/sy-asset-hub`.
 For a build without installation use `pnpm build:artifacts`. The watch command `pnpm dev` also writes only to the local build directory.
 
 The editable artwork is `apps/plugin/icon.svg`. When changing it, regenerate the packaged PNG from the repository root with ImageMagick.

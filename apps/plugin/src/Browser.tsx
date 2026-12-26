@@ -1,3 +1,4 @@
+import type { ResourceAction } from './avif/action'
 import { fileCount, filterLabel, t } from './browserMessages'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, FolderInput, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
@@ -49,7 +50,7 @@ function readPane() {
   return { open: true, width: 262 }
 }
 
-export function Browser({ app, title, usage, inbox }: { app: App; title: string; usage: UsageService; inbox: Inbox }) {
+export function Browser({ app, title, usage, inbox, convert }: { convert?: ResourceAction; app: App; title: string; usage: UsageService; inbox: Inbox }) {
   const { assets, hints, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
     reveal, setReveal } = useWorkspace(inbox, usage)
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
@@ -172,7 +173,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   }
   function start(scope: UsageScope, target = currentFile) {
     dismiss()
-    if (busy) return
+    if (busy || state.converting) return
     const targets = scope === 'selected' ? selected : scope === 'current' && target ? [target] : []
     if (scope === 'current' && target && !active.has(target.path)) select(target.path, false)
     void usage.start(scope, targets.map(file => file.path), partial, scope === 'selected' || scope === 'current' ? [...byPath.keys()] : undefined)
@@ -417,7 +418,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
         <SlidersHorizontal />{filterCount || null}</button>
       <button title={t('refreshHint')} aria-label={t('refresh')} onClick={() => { apply(state); reload() }}><RefreshCw /></button>
-      <button className="query-toggle" title={t('checkHint')} aria-label={t('check')} aria-expanded={popup?.kind === 'check'}
+      <button className="query-toggle" disabled={state.converting} title={t('checkHint')} aria-label={t('check')} aria-expanded={popup?.kind === 'check'}
         onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>{t('check')}</span></button>
       <button title={t('hints')} aria-label={t('hints')} aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
@@ -474,7 +475,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
           : <span>{indexMessage || (state.memoryOnly ? t('memoryOnly') : state.latest.size ? t('loaded') : t('partialHints'))}</span>}
     </footer>
     {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
-    {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
+    {!state.converting && popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
     {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}
     {popup?.kind === 'duplicates' && report && <DuplicateSummary report={report} close={dismiss}
@@ -485,11 +486,13 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
-      migrate={busy || activeFile.unavailable || sizes.merge(activeFile).local === false ? undefined : () => {
+      conversion={popup.kind === 'menu' && !busy && !state.converting && !activeFile.unavailable && sizes.merge(activeFile).local !== false
+        ? convert?.(activeFile.path) : undefined}
+      migrate={busy || state.converting || activeFile.unavailable || sizes.merge(activeFile).local === false ? undefined : () => {
         dismiss()
         void usage.previewMigration({ path: activeFile.path })
       }}
-      query={busy ? undefined : () => start('current', activeFile)}
+      query={busy || state.converting ? undefined : () => start('current', activeFile)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
 }
@@ -596,7 +599,8 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate, copy, selection, open }: {
+function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate, conversion, copy, selection, open }: {
+  conversion?: ReturnType<ResourceAction>
   sizes: SizeQueue
   popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void; migrate?: () => void
   copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
@@ -648,6 +652,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate,
       <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>
         {t(selection.length > 1 ? 'copyReferences' : 'copyReference')}<small>{selection.length > 1 ? t('items', { n: selection.length }) : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>{t('checkFile')}<Link2 /></button>
+      {conversion && <button onClick={() => { close(); conversion.click() }}>{conversion.label}</button>}
       <button disabled={!migrate} onClick={migrate}>{t('migrate')}<FolderInput /></button>
       <CopyField label={t('fileName')} value={file.name} caption={t('copyName')} />
       <CopyField label={t('assetPath')} value={file.path} caption={t('copyPath')} />

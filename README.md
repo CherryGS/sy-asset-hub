@@ -1,6 +1,6 @@
 # Asset Hub for SiYuan
 
-> **On SiYuan 3.9.1, enabling Asset Hub changes where new attachments are saved, even when its tab is closed.**
+> **On SiYuan 3.9.1 desktop and desktop web, enabling Asset Hub changes where new attachments are saved, even when its tab is closed.**
 >
 > Asset Hub tries to save files you paste, drop or select in the editor under `data/assets/YYYY/MM/` for the current month, for example `data/assets/2026/12/`. If this is unavailable, SiYuan uploads the files as usual. Existing attachments stay in place, including files that SiYuan reuses.
 
@@ -12,11 +12,21 @@ Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github
 
 ## Install and open
 
-1. For a manual install, download [`package.zip` from the latest release](https://github.com/CherryGS/sy-asset-hub/releases/latest/download/package.zip). Extract it into `data/plugins/sy-asset-hub/` in your workspace. Check that the folder directly contains `plugin.json` and `index.js`.
+1. For a manual install, download [`package.zip` from the latest release](https://github.com/CherryGS/sy-asset-hub/releases/latest/download/package.zip). Extract it into `data/plugins/sy-asset-hub/` in your workspace. Check that the folder directly contains `plugin.json`, `index.js` and `avif-worker.js`.
 2. Reload SiYuan and enable **Asset Hub** in the list of installed plugins.
-3. Click the folder icon at the top right or search for **Asset Hub** in the command palette.
+3. On desktop, click the folder icon at the top right or search for **Asset Hub** in the command palette.
 
 Asset Hub requires SiYuan 3.8.5 or later on desktop or in the desktop web interface. **Automatic monthly filing, migration and migration history currently work only with SiYuan 3.9.1.** On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify the local workspace. Otherwise it uses the SiYuan API.
+
+## Convert images to AVIF
+
+On **SiYuan 3.9.1**, open Asset Hub’s plugin settings and choose **Image conversion**. Changes save automatically. If you use TickT Toolkits, turn off its AVIF feature first to avoid handling the same upload twice. Asset Hub keeps its own settings.
+
+- **Convert on paste** is off by default. It can compress still PNG, JPEG and WebP images locally before upload. AVIF is lossy. **Only the selected version is uploaded**, so keep a separate original if you need one. The default quality is 50. Automatic conversion requires at least 10% savings by default. Unsupported, failed and timed-out items keep their originals. Desktop monthly filing works independently.
+- **Convert to AVIF** is available by default from an editable image’s context menu and from a single local image in Asset Hub. After confirmation, a smaller AVIF can replace eligible references **across the workspace**. This keeps the original file. If the operation is interrupted, check the references before trying again. Some may have changed, and an unused AVIF may remain.
+- **Mobile and mobile web** support automatic conversion only in the regular editor. Paste and the image picker have separate switches, both off by default. Fixed-count multi-file selections stay untouched to protect possible Live Photo pairs. Native shortcut quick notes bypass this flow. The browser tab, manual conversion, monthly filing and migration are desktop features.
+
+For migration controls, open the separate **Migrate existing assets by month** settings page.
 
 ## Browse and reuse files
 

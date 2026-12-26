@@ -126,7 +126,7 @@ export function References({ files, context, query, status, width, resize, close
       }} />
     <header>{t('refPane')}
       <button className="check-selected" title={files.length ? t('checkSelection', { n: files.length }) : t('selectFirst')}
-        disabled={!files.length || busy} onClick={query}>{t('checkReferences')}</button>
+        disabled={!files.length || busy || state.converting} onClick={query}>{t('checkReferences')}</button>
       <button aria-label={t('collapse')} onClick={close}><X /></button>
     </header>
     <div className="locations" key={files.length === 1 ? files[0].path : 'selection'}>

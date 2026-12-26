@@ -13,7 +13,8 @@ type Menu = IEventBusMap['open-menu-image']
 export function checkRequested(request: Reveal, usage: UsageService, inventory: Iterable<string>, partial: boolean,
   notify: (text: string) => void) {
   if (request.action !== 'check' || request.signal.aborted) return
-  if (checking(usage.getSnapshot())) notify(usage.getSnapshot().scope === 'duplicates'
+  if (usage.getSnapshot().converting) notify(t('converting'))
+  else if (checking(usage.getSnapshot())) notify(usage.getSnapshot().scope === 'duplicates'
     ? t('checkingDuplicates') : t('checkingReferences'))
   else void usage.start('current', [request.file.path], partial, [...inventory])
 }

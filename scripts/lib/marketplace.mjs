@@ -6,7 +6,7 @@ import { unzipSync, zipSync } from "fflate";
 
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const docs = ["README.md", "README_zh_CN.md"];
-const outputs = ["index.js", "plugin.json", "icon.png"];
+const outputs = ["index.js", "plugin.json", "avif-worker.js", "LICENSE-avif.txt", "icon.png"];
 
 export function validateMarketplaceManifest(manifest, pkg, tag) {
   assert.match(manifest.name, /^[a-z0-9-]+$/);

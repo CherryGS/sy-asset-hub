@@ -9,6 +9,7 @@ const src = fileURLToPath(new URL('./src', import.meta.url))
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': src } },
+  worker: { rolldownOptions: { output: { entryFileNames: 'avif-worker.js' } } },
   build: {
     lib: {
       entry: 'src/index.ts',

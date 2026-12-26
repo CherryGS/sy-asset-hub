@@ -1,5 +1,7 @@
 import { t } from './migrationDialogMessages'
 import type { Setting as HostSetting } from 'siyuan'
+import type { Preferences } from './avif/settings'
+import { settingsPanel } from './settingsPanel'
 import { checking } from './observations'
 import type { UsageService } from './usage'
 
@@ -14,8 +16,27 @@ function closeMarketplaceParent() {
   parent?.destroy()
 }
 
-export function migrationSetting(usage: UsageService, open: () => Promise<boolean>, alive: () => boolean,
-  Setting: typeof HostSetting, showMessage: (message: string) => void) {
+export function pluginSetting(Setting: typeof HostSetting, showMessage: (message: string) => void,
+  settings?: Preferences, desktop?: { usage: UsageService; open: () => Promise<boolean>; alive: () => boolean }) {
+  let panel: ReturnType<typeof settingsPanel> | undefined
+  const setting = new Setting({
+    width: settings ? 'min(930px, 94vw)' : '520px', height: settings ? 'min(720px, 92vh)' : 'auto',
+    destroyCallback: () => {
+      panel?.unsubscribe()
+      panel = undefined
+      if (desktop) recursive.checked = false
+    },
+  })
+  if (settings) setting.addItem({
+    title: '', direction: 'row',
+    createActionElement() {
+      panel?.unsubscribe()
+      panel = settingsPanel(settings, desktop ? { recursive, preview, history } : undefined)
+      return panel.root
+    },
+  })
+  if (!desktop) return setting
+  const { usage, open, alive } = desktop
   const recursive = document.createElement('input')
   recursive.type = 'checkbox'
   recursive.className = 'b3-switch'
@@ -23,31 +44,32 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
   const preview = document.createElement('button')
   preview.type = 'button'
   preview.className = 'b3-button'
-  preview.style.maxWidth = '100px'
+  preview.style.maxWidth = 'min(120px, 36vw)'
   preview.textContent = t('all')
   const history = document.createElement('button')
   history.type = 'button'
   history.className = 'b3-button b3-button--outline'
-  history.style.maxWidth = '150px'
+  history.style.maxWidth = 'min(158px, 36vw)'
   history.textContent = t('history')
-  // The host breaks English words mid-letter in setting descriptions.
-  const description = (key: 'settingsDescription' | 'includeDescription' | 'bulkDescription' | 'recordsDescription') =>
-    '<span style="word-break:normal">' + t(key) + '</span>'
-  const setting = new Setting({ width: '520px', height: 'auto', destroyCallback: () => { recursive.checked = false } })
-  setting.addItem({
-    title: t('settings'), description: description('settingsDescription'),
-  })
-  setting.addItem({
-    title: t('include'), description: description('includeDescription'),
-    actionElement: recursive,
-  })
-  setting.addItem({
-    title: t('bulk'), description: description('bulkDescription'),
-    actionElement: preview,
-  })
-  setting.addItem({
-    title: t('records'), description: description('recordsDescription'), actionElement: history,
-  })
+  if (!settings) {
+    // The host breaks English words mid-letter in setting descriptions.
+    const description = (key: 'settingsDescription' | 'includeDescription' | 'bulkDescription' | 'recordsDescription') =>
+      '<span style="word-break:normal">' + t(key) + '</span>'
+    setting.addItem({
+      title: t('settings'), description: description('settingsDescription'),
+    })
+    setting.addItem({
+      title: t('include'), description: description('includeDescription'),
+      actionElement: recursive,
+    })
+    setting.addItem({
+      title: t('bulk'), description: description('bulkDescription'),
+      actionElement: preview,
+    })
+    setting.addItem({
+      title: t('records'), description: description('recordsDescription'), actionElement: history,
+    })
+  }
   preview.onclick = () => launch(false)
   history.onclick = () => launch(true)
   async function launch(records: boolean) {
@@ -60,7 +82,7 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
       setting.close()
       closeMarketplaceParent()
       const state = usage.getSnapshot()
-      if (checking(state) || state.migration) showMessage(t('busy'))
+      if (checking(state) || state.migration || state.converting) showMessage(t('busy'))
       else if (records) void usage.migrationHistory()
       else void usage.previewMigration(scope)
     } catch {

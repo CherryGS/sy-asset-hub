@@ -18,7 +18,7 @@ export function requestPath(path: string) {
   }
 }
 
-function matches(path: string, row: AssetReference, inventory: ReadonlySet<string>) {
+export function matches(path: string, row: AssetReference, inventory: ReadonlySet<string>) {
   if (row.oldPath !== path || row.relinkable !== true || row.reason || typeof row.reference !== 'string') return false
   const raw = row.reference.split('#', 1)[0]
   const query = raw.indexOf('?')

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { setLocale } from './i18n'
-import { migrationSetting } from './migrationSetting'
+import { pluginSetting } from './migrationSetting'
 import { UsageService } from './usage'
 
 class Setting {
@@ -24,7 +24,7 @@ it('uses the active language for migration settings and accessibility labels', (
   vi.stubGlobal('localStorage', { getItem: () => null })
   const usage = new UsageService()
   setLocale('en')
-  migrationSetting(usage, async () => true, () => true, Setting, vi.fn())
+  pluginSetting(Setting, vi.fn(), undefined, { usage, open: async () => true, alive: () => true })
   expect(checkbox.setAttribute).toHaveBeenCalledWith('aria-label', 'Include subfolders')
   expect(preview).toMatchObject({ textContent: 'Migrate all' })
   expect(history).toMatchObject({ textContent: 'Migration history' })
@@ -51,7 +51,7 @@ it('resets recursion, leaves unrelated dialogs alone, and ignores unavailable or
   const records = vi.spyOn(usage, 'migrationHistory').mockResolvedValue()
   const open = vi.fn(async () => true)
   let alive = true
-  migrationSetting(usage, open, () => alive, Setting, vi.fn())
+  pluginSetting(Setting, vi.fn(), undefined, { usage, open, alive: () => alive })
   await button.onclick()
   checkbox.checked = true
   await button.onclick()

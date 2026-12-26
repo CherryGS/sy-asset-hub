@@ -33,6 +33,7 @@ export type Observation = {
 }
 
 export type UsageSnapshot = {
+  converting?: boolean
   migration?: Migration
   revision?: number
   status: 'idle' | 'running' | 'canceling' | 'canceled' | 'done'
@@ -188,7 +189,7 @@ export class UsageService {
   }
 
   async start(scope: UsageScope, paths: readonly string[], partial = false, inventoryPaths: readonly string[] = paths) {
-    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
+    if (this.active || this.snapshot.migration || this.snapshot.converting || this.lifetime.signal.aborted) return
     const discovering = scope === 'quick' || scope === 'full' || scope === 'combined'
     const workspace = scope === 'all' || discovering || scope === 'duplicates'
     let targets = workspace ? [] : [...new Set(paths)]
@@ -370,7 +371,7 @@ export class UsageService {
   }
 
   async previewMigration(scope: MigrationScope = 'root') {
-    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
+    if (this.active || this.snapshot.migration || this.snapshot.converting || this.lifetime.signal.aborted) return
     const task = this.migrating = new AbortController()
     const started = Date.now()
     const progress = (message: string) => {
@@ -407,7 +408,7 @@ export class UsageService {
   }
 
   async migrationHistory() {
-    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
+    if (this.active || this.snapshot.migration || this.snapshot.converting || this.lifetime.signal.aborted) return
     const task = this.migrating = new AbortController()
     this.update({ migration: { phase: 'history', history: { entries: [], skipped: 0 }, busy: t('readingHistory') } })
     try {
@@ -450,6 +451,22 @@ export class UsageService {
     } catch {
       if (!signal.aborted) this.update({ migration: { ...next, desktop: action === 'folder' ? false : next.desktop,
         warning: action === 'folder' ? t('folderFailed') : t('recordFailed') } })
+    }
+  }
+
+  // A lost upload/relink reply can still mean the kernel committed a write.
+  async withConversion(work: (signal: AbortSignal, touched: Set<string>) => Promise<void>) {
+    const { signal } = this.lifetime
+    if (signal.aborted || this.active || this.snapshot.migration || this.snapshot.converting) return false
+    const touched = new Set<string>()
+    this.update({ converting: true })
+    try {
+      await this.restored
+      if (!signal.aborted) await work(signal, touched)
+      return true
+    } finally {
+      if (touched.size) this.invalidate(touched)
+      this.update({ converting: false })
     }
   }
 

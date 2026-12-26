@@ -5,6 +5,7 @@ export const t = messages({
   cancelCheck: ['取消资源引用查询或缺失、重复检查', 'Cancel reference, missing file or duplicate check'],
   canceling: ['正在取消资源检查…', 'Canceling asset check…'],
   nothingToCancel: ['当前没有可取消的资源检查', 'No asset check is running.'],
+  converting: ['正在转换为 AVIF，请在结束后重试', 'Converting to AVIF. Try again when conversion finishes.'],
   checkingDuplicates: ['正在检查重复文件，请在结束后重试', 'Checking for duplicates. Try again when the check finishes.'],
   checkingReferences: ['已有引用查询正在进行，请在结束后重试', 'Checking references. Try again when the check finishes.'],
   cannotLocate: [
