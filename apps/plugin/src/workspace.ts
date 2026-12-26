@@ -35,11 +35,20 @@ export function observedFile(file: FileInfo, order: number) {
 export const readOrder = (file: FileInfo) => versions.get(file) ?? 0
 
 export async function inventory(signal: AbortSignal, progress?: (files: FileInfo[]) => void, preferred?: string,
-  directories?: Map<string, number>) {
+  directories?: Map<string, number>, gaps?: string[]) {
   const files: FileInfo[] = []
   let nextUpdate = 0
   let reported = 0
   let partial = false
+  if (gaps) {
+    signal.throwIfAborted()
+    const data = await post('/api/file/readDir', { path: '/data' }, signal)
+    const roots = data.filter(entry => entry?.name === 'assets')
+    if (roots.length !== 1 || roots[0].isDir !== true || roots[0].isSymlink !== false) {
+      gaps.push('无法确认 assets 为安全的本地目录')
+      return { files, partial: true }
+    }
+  }
   async function read(folder: string) {
     signal.throwIfAborted()
     try {
@@ -51,6 +60,7 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
       return { entries, order }
     } catch (error) {
       if (signal.aborted || folder === 'assets') throw error
+      gaps?.push('目录读取失败 · ' + folder)
       partial = true
       return { entries: [], order: 0 }
     }
@@ -67,8 +77,16 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
     signal.throwIfAborted()
     for (const [index, folder] of batch.entries()) {
       const { entries, order } = listings[index]
+      const names = new Set<string>()
+      const ambiguous = new Set<string>()
+      if (gaps) for (const entry of entries) {
+        if (names.has(entry?.name)) ambiguous.add(entry.name)
+        names.add(entry?.name)
+      }
       for (const entry of entries) {
-        if (!entry || entry.isSymlink || typeof entry.name !== 'string' || !safeSegment(entry.name)) {
+        if (!entry || entry.isSymlink || typeof entry.name !== 'string' || !safeSegment(entry.name)
+          || (gaps && (entry.isSymlink !== false || typeof entry.isDir !== 'boolean' || ambiguous.has(entry.name)))) {
+          gaps?.push('跳过链接、无效或有歧义的路径 · ' + folder + '/' + (entry?.name ?? ''))
           partial = true
           continue
         }
@@ -189,7 +207,7 @@ export async function metadata(file: FileInfo, signal: AbortSignal): Promise<Fil
   if (/[?#%]/.test(file.path)) return file
   const stat = await post('/api/asset/statAsset', { path: file.path }, signal)
   if (!stat || !Number.isSafeInteger(stat.size) || stat.size < 0) return file
-  return { ...file, size: stat.size, updated: file.updated || stat.updated, local: stat.downloaded !== false }
+  return { ...file, size: stat.size, updated: file.updated || stat.updated, statUpdated: stat.updated, local: stat.downloaded !== false }
 }
 
 export const raster = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']
@@ -203,19 +221,30 @@ export async function imageBlob(path: string, size: number, ext: string, signal:
   return new Blob([content], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) })
 }
 
-export async function localBytes(path: string, size: number, signal: AbortSignal, limit = size) {
+export async function localReader(path: string, size: number, signal: AbortSignal) {
   // Read exactly the enumerated workspace file. The /assets route may fetch cloud data.
   if (!path.startsWith('assets/') || !path.split('/').every(safeSegment) ||
-    !Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(limit) || limit <= 0) throw new Error()
+    !Number.isSafeInteger(size) || size < 0) throw new Error()
+  signal.throwIfAborted()
   const response = await fetch('/api/file/getFile', {
     method: 'POST', body: JSON.stringify({ path: '/data/' + path }),
     headers: { 'Content-Type': 'application/json' }, signal,
   })
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > size) {
+  // Fetch decodes gzip but keeps the compressed Content-Length. The readers
+  // check the actual decoded bytes against the size reported by statAsset.
+  const length = response.headers.has('content-encoding') ? null : response.headers.get('content-length')
+  // Missing paths can return a JSON error with HTTP 202, even for a byte request.
+  if (signal.aborted || response.status !== 200 || !response.body || response.redirected ||
+    response.headers.has('content-range') || (length != null && (!/^\d+$/.test(length) || Number(length) !== size))) {
     await response.body?.cancel()
     throw new Error()
   }
-  const reader = response.body.getReader()
+  return response.body.getReader()
+}
+
+export async function localBytes(path: string, size: number, signal: AbortSignal, limit = size) {
+  if (!size || !Number.isSafeInteger(limit) || limit <= 0) throw new Error()
+  const reader = await localReader(path, size, signal)
   const content = new Uint8Array(Math.min(size, limit))
   let offset = 0
   for (;;) {

@@ -133,6 +133,11 @@ main *::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, va
   border-left: 1px solid var(--border);
 }
 .rows > p { text-align: center; padding-top: 15%; }
+.asset[data-context=true] .filename { color: var(--quiet); }
+.asset[data-context=false] .filename { font-weight: 500; }
+.asset[aria-current=true] { box-shadow: inset 3px 0 var(--primary); }
+.filename .context-label { margin-left: auto; direction: ltr; }
+.asset[data-context=true] .filename small:not(.context-label) { flex-shrink: 1; }
 aside {
   display: flex;
   flex-direction: column;

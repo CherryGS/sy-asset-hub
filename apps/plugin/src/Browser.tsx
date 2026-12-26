@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, FileQuestionMark, FileText, FileWarning, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
@@ -9,8 +9,9 @@ import type { SizeQueue } from './sizes'
 import { VirtualRows } from './VirtualRows'
 import type { Row } from './rows'
 import { openFile, openLocation } from './navigation'
-import { CheckMenu, CheckProgress, CheckSummary } from './Lookup'
-import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, mixedAssets, summaryLabel, systemFileNotice } from './observations'
+import { CheckMenu, CheckProgress, CheckSummary, DuplicateSummary } from './Lookup'
+import { actionable, changeSelection, currentCopies, duplicateView, revealMode } from './duplicateView'
+import { checking, checkDescription, documentIndex, displayCount, duplicateLabel, forBrowsing, knownCount, listChanged, mixedAssets, summaryLabel, systemFileNotice } from './observations'
 import type { Notebook, UsageScope, UsageService } from './usage'
 import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, statuses, type UsageFilters } from './usageFilters'
 import { Details, FileIcon, References } from './Details'
@@ -19,13 +20,13 @@ import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 import { orderedSelection, resourceLinks } from './resourceLinks'
 
-const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText]] as const
+const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText], ['duplicates', '重复', Files]] as const
 type Filters = FileFilters & UsageFilters
 const noFilters: Filters = { ...noFileFilters, ...noUsageFilters }
 const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['references', '引用']]
 type FileOverlay = { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
 type FolderOverlay = { kind: 'folder'; path: string; x: number; y: number }
-type Popup = { kind: 'filters' | 'check' | 'summary' } | FileOverlay | FolderOverlay
+type Popup = { kind: 'filters' | 'check' | 'summary' | 'duplicates' } | FileOverlay | FolderOverlay
 
 function toggle<T>(values: ReadonlySet<T>, key: T) {
   const next = new Set(values)
@@ -94,6 +95,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   const [sort, setSort] = useState<SortKey>('updated')
   const [asc, setAsc] = useState(false)
   const [selection, setSelection] = useState(new Set<string>())
+  const [inspect, setInspect] = useState<string>()
   const sizeFilter = filters.unknownSize || !!(!sizeError && (filters.minimum || filters.maximum))
   const pendingSizes = !complete && (sort === 'size' || sizeFilter)
   const scan = pendingSizes || (!loading && assets.length <= 256)
@@ -136,19 +138,30 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     })
   }, [assets, docs, indexedAt, search, filters, sort, asc, pendingSizes, settled])
   const files = useMemo(() => project(applied), [project, applied])
-  const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
-  const selected = useMemo(() => orderedSelection(grouped, selection).map(file => ({
+  const copies = useMemo(() => currentCopies(state.duplicates, byPath, measured ? sizes.merge : undefined),
+    [state.duplicates, byPath, sizes, measured])
+  const view = useMemo(() => mode === 'duplicates' ? duplicateView(files, copies.members) : undefined, [mode, files, copies])
+  const grouped = useMemo(() => mode === 'duplicates' ? view!.groups : groups(files, mode, search), [files, mode, search, view])
+  const active = useMemo(() => actionable(selection, view?.paths), [selection, view])
+  const inspected = inspect && view?.context.has(inspect) ? byPath.get(inspect) : undefined
+  if (inspect && !inspected) setInspect(undefined)
+  const selected = useMemo(() => orderedSelection(grouped, active).map(file => ({
     ...byPath.get(file.path)!, detail: file.detail,
-  })), [byPath, grouped, selection])
+  })), [byPath, grouped, active])
   const currentFile = useMemo(() => {
-    const current = [...selection].at(-1)
-    return selected.find(file => file.path === current)
-  }, [selection, selected])
+    const current = [...active].at(-1)
+    return inspected ?? selected.find(file => file.path === current)
+  }, [active, selected, inspected])
+  function select(path: string, multiple: boolean) {
+    const next = changeSelection(active, path, multiple, view?.context)
+    setInspect(next.inspect)
+    setSelection(next.selection)
+  }
   function start(scope: UsageScope, target = currentFile) {
     dismiss()
     if (busy) return
     const targets = scope === 'selected' ? selected : scope === 'current' && target ? [target] : []
-    if (scope === 'current' && target && !selection.has(target.path)) setSelection(new Set([target.path]))
+    if (scope === 'current' && target && !active.has(target.path)) select(target.path, false)
     void usage.start(scope, targets.map(file => file.path), partial, scope === 'selected' || scope === 'current' ? [...byPath.keys()] : undefined)
   }
   function jump(id: string, box: string) {
@@ -159,9 +172,13 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   }
   const changed = useMemo(() => {
     if (applied.latest === state.latest && applied.availability === state.availability) return false
-    return listChanged(grouped, groups(project(state), mode, search))
-  }, [applied, state, project, grouped, mode, search])
-  const counted = useMemo(() => (selected.length ? selected : files).filter(file => !byPath.get(file.path)?.unavailable), [selected, files, byPath])
+    const latest = project(state)
+    if (mode !== 'duplicates') return listChanged(grouped, groups(latest, mode, search))
+    const next = duplicateView(latest, copies.members)
+    return listChanged(grouped, next.groups) || next.paths.size !== view!.paths.size || [...next.paths].some(path => !view!.paths.has(path))
+  }, [applied, state, project, grouped, mode, search, copies, view])
+  const counted = useMemo(() => (selected.length ? selected : files).filter(file =>
+    (!view || view.paths.has(file.path)) && !byPath.get(file.path)?.unavailable), [selected, files, byPath, view])
   const total = useMemo(() => {
     if (!counted.length || loading || pendingSizes || measured < counted.length) return ''
     let sum = 0
@@ -173,7 +190,10 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     return bytes(sum)
   }, [counted, sizes, measured, loading, pendingSizes])
 
-  if (!waiting && !(settled && pendingSizes) && selection.size !== selected.length) setSelection(retainSelection(files, selection))
+  if (!waiting && !(settled && pendingSizes) && selection.size !== selected.length) {
+    const retained = retainSelection(files, selection)
+    if (retained.size !== selection.size) setSelection(retained)
+  }
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 525))
     observer.observe(root.current!)
@@ -230,6 +250,8 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     const conditions = revealConditions(file, browsing, filters, search, applied.latest.get(file.path), indexedAt)
     setFilters(conditions.filters)
     setSearch(conditions.search)
+    setMode(revealMode(mode, file.path, copies.members))
+    setInspect(undefined)
     setSelection(new Set([file.path]))
     setPopup(reveal.action === 'properties' ? { kind: 'properties', file, x: 0, y: 0 } : undefined)
     if (reveal.action === 'check') {
@@ -317,32 +339,33 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   }
 
   function renderRow({ group, depth, file: asset }: Row, index: number) {
-    const GroupIcon = mode === 'folder' ? Folder : FileText
+    const GroupIcon = view ? Copy : mode === 'folder' ? Folder : FileText
     const closed = collapsed.has(group.key)
     const documentGroup = mode === 'document'
     const split = documentGroup ? group.title.lastIndexOf('/') : -1
-    if (!asset) return <button className="group-heading" data-row={index} aria-expanded={!closed} title={documentGroup ? group.title : group.key}
-          onContextMenu={documentGroup ? undefined : event => contextMenu(event, { kind: 'folder', path: group.key })}
+    if (!asset) return <button className="group-heading" data-row={index} aria-expanded={!closed} title={mode === 'folder' ? group.key : group.title}
+          onContextMenu={mode !== 'folder' ? undefined : event => contextMenu(event, { kind: 'folder', path: group.key })}
           style={{ paddingLeft: 10 + Math.min(depth * 16, 80) }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
           <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
           {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
-          <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
+          <small className="group-count">{group.count ?? group.files.length}{view ? ' 份' : documentGroup && ' 个文件'}</small>
         </button>
     const live = byPath.get(asset.path)!
     const file = sizes.merge({ ...live, detail: asset.detail })
     const notice = systemFileNotice(file)
-    return <div className="grid-row asset" data-row={index} role="option"
-        aria-selected={selection.has(file.path)} tabIndex={0}
+    const context = view?.context.has(file.path)
+    return <div className="grid-row asset" data-row={index} role="option" data-context={context}
+        aria-selected={active.has(file.path)} aria-current={inspected?.path === file.path} tabIndex={0}
         onClick={event => {
           event.currentTarget.focus()
-          setSelection(event.ctrlKey || event.metaKey ? toggle(selection, file.path) : new Set([file.path]))
+          select(file.path, event.ctrlKey || event.metaKey)
         }}
         onDoubleClick={() => void activate(file)}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
             event.stopPropagation()
-            if (event.key === ' ') setSelection(toggle(selection, file.path))
+            if (event.key === ' ') select(file.path, true)
             else if (event.altKey) details(file)
             else void activate(file)
           }
@@ -356,6 +379,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
           </span>
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
           {notice && <small title={notice}>思源数据</small>}
+          {context && <small className="context-label">仅供对比</small>}
         </div>
         <div>{file.ext || '—'}</div><div>{file.unavailable ? '—' : sizes.get(file.path) ? bytes(file.size) : '…'}</div><div>{date(file.updated)}</div>
         {usageCell(file.path, notice)}
@@ -363,6 +387,9 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   }
 
   const activeFile = popup && 'file' in popup && byPath.get(popup.file.path)
+  const report = state.duplicates
+  const comparing = busy && state.scope === 'duplicates'
+  const references = inspected ? [inspected] : selected
   return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
     <nav>
       {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
@@ -375,7 +402,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
         <SlidersHorizontal />{filterCount || null}</button>
       <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state); reload() }}><RefreshCw /></button>
-      <button className="query-toggle" title="检查引用和缺失文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
+      <button className="query-toggle" title="检查引用、缺失和重复文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
         onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>检查</span></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
@@ -399,34 +426,49 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
             void copyLinks(selected, true, event.clipboardData)
           }}
           onScroll={() => { if (!popup || popup.kind === 'preview' || popup.kind === 'folder' || popup.kind === 'menu') dismiss() }}>
-          {!files.length && <p>{message || (pendingSizes ? '正在读取文件大小…' : assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
+          {view ? !grouped.length && <p>{comparing ? '正在检查重复文件…'
+            : !report ? '尚未检查，请在“检查”中选择“检查重复文件”'
+            : message || (copies.members.size ? '没有符合条件的重复文件'
+              : copies.stale ? '当前没有可显示的重复组'
+              : report.canceled || report.gaps.length ? '已检查的文件中尚未确认重复组' : '未发现重复文件')}</p>
+            : !files.length && <p>{message || (pendingSizes ? '正在读取文件大小…' : assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
         </VirtualRows>
       </div>
-      {showPane && <References files={selected} context={{ state, docs, databases: byDatabase, jump }}
-        query={() => start(selected.length === 1 ? 'current' : 'selected', selected[0])}
+      {showPane && <References files={references} context={{ state, docs, databases: byDatabase, jump }}
+        query={() => start(references.length === 1 ? 'current' : 'selected', references[0])}
         status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
-    <footer><span>{(loading || pendingSizes) && '暂列 '}{files.length} 个文件{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
+    <footer><span>{(loading || pendingSizes) && '暂列 '}{view
+      ? '命中 ' + view.paths.size + ' 个 · 共显示 ' + (view.paths.size + view.context.size) + ' 份'
+      : files.length + ' 个文件'}{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
       {scan && !complete && !!assets.length && <span role="status">正在读取文件大小 {measured}/{assets.length}
         {pendingSizes && ' · 完成后应用' + (sizeFilter ? '筛选' : '排序')}</span>}
       {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
       {message && <span>{message}</span>}
+      {view && !loading && copies.stale && <span>文件已变化，部分结果已隐藏，请重新检查</span>}
+      {view && report && (busy || state.scope !== 'duplicates') &&
+        <button className="query-toggle reapply" onClick={() => setPopup({ kind: 'duplicates' })}>
+          {comparing && '上次 · '}{duplicateLabel(report)}
+        </button>}
       {changed && <button className="reapply" onClick={() => apply(state)}>应用最新检查结果</button>}
       {busy ? <CheckProgress state={state} cancel={usage.cancel} />
-        : state.scope ? <button className="query-toggle result-summary" title="查看查询详情"
-          onClick={() => setPopup(popup?.kind === 'summary' ? undefined : { kind: 'summary' })}>{summary}</button>
+        : state.scope ? <button className="query-toggle result-summary" title="查看检查详情"
+          onClick={() => setPopup(popup?.kind === 'summary' || popup?.kind === 'duplicates'
+            ? undefined : { kind: state.scope === 'duplicates' ? 'duplicates' : 'summary' })}>{summary}</button>
           : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
     </footer>
     {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
     {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}
+    {popup?.kind === 'duplicates' && report && <DuplicateSummary report={report} close={dismiss}
+      show={() => { dismiss(); setMode('duplicates') }} />}
     {popup?.kind === 'filters' && <FilterPanel assets={choices} filters={filters} notebooks={state.notebooks}
       change={value => { apply(state); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
     {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
-      open={activate} copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [activeFile]}
+      open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
       query={busy ? undefined : () => start('current', activeFile)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>

@@ -85,8 +85,18 @@ export function sizeQueue(read = metadata) {
     },
     append(files: FileInfo[]) {
       for (const file of files) {
-        if (inventory.has(file.path)) continue
+        if (inventory.get(file.path) === file) continue
         inventory.set(file.path, file)
+        if (file.size != null && !blocked.has(file.path)) {
+          started.add(file.path)
+          measured.set(file.path, file)
+          actions.get(file.path)?.forEach(resolve => resolve(file))
+          actions.delete(file.path)
+          timer ??= setTimeout(publish, 80)
+          continue
+        }
+        started.delete(file.path)
+        measured.delete(file.path)
         remaining.push(file.path)
       }
       // A refreshed selection can refer to paths discovered only in later batches.

@@ -55,13 +55,13 @@ export default class AssetHubPlugin extends Plugin {
 
     this.addCommand({
       langKey: 'cancelAssetUsage',
-      langText: '取消资源引用查询',
+      langText: '取消资源引用查询或缺失、重复检查',
       callback: () => {
         if (usage.getSnapshot().status === 'running') {
           usage.cancel()
-          showMessage('正在取消资源引用查询…')
+          showMessage('正在取消资源检查…')
         } else {
-          showMessage('当前没有可取消的资源引用查询')
+          showMessage('当前没有可取消的资源检查')
         }
       },
     })

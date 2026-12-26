@@ -3,8 +3,10 @@ import type { BlockLocation, FileInfo, FileStatus } from './assets'
 import { inventory, readOrder } from './workspace'
 import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
+import { checkDuplicates } from './duplicateCheck'
+import type { DuplicateReport } from './duplicates'
 
-export type UsageScope = 'current' | 'selected' | 'all' | 'quick' | 'full' | 'combined'
+export type UsageScope = 'current' | 'selected' | 'all' | 'quick' | 'full' | 'combined' | 'duplicates'
 export type Finding = { status: FileStatus; time: number }
 export type Availability = ReadonlyMap<string, Finding | 'retired'>
 type DiscoveryReport = { candidates: number; missing: number; unresolved: string[]; excluded: string[] }
@@ -31,7 +33,8 @@ export type UsageSnapshot = {
   discoveredDocs?: ReadonlyMap<string, BlockLocation>
   databaseNames?: ReadonlyMap<string, string>
   discovery?: DiscoveryReport
-  progress?: { phase: 'discovery' | 'verification' | 'inventory' | 'notebooks' | 'lookup'; started: number; count: number }
+  duplicates?: DuplicateReport
+  progress?: { phase: 'discovery' | 'verification' | 'inventory' | 'notebooks' | 'lookup' | 'sizes' | 'compare'; started: number; count: number }
   scope?: UsageScope
   paths: readonly string[]
   time?: number
@@ -98,7 +101,7 @@ export class UsageService {
     return () => { this.arrivals.delete(receive) }
   }
 
-  noteFiles(files: FileInfo[]) {
+  noteFiles(files: FileInfo[], publish = false) {
     const availability = new Map(this.snapshot.availability)
     const recovered: FileInfo[] = []
     for (const file of files) {
@@ -106,10 +109,10 @@ export class UsageService {
       if (order < (this.seen.get(file.path) ?? 0)) continue
       this.seen.set(file.path, order)
       if (order < (this.checked.get(file.path) ?? 0)) continue
-      if (availability.delete(file.path)) recovered.push(file)
+      if (availability.delete(file.path) || publish) recovered.push(file)
     }
-    if (recovered.length) {
-      this.arrivals.forEach(receive => receive(recovered))
+    if (recovered.length) this.arrivals.forEach(receive => receive(recovered))
+    if (availability.size !== (this.snapshot.availability?.size ?? 0)) {
       this.update({ availability })
       this.persist()
     }
@@ -169,7 +172,7 @@ export class UsageService {
   async start(scope: UsageScope, paths: readonly string[], partial = false, inventoryPaths: readonly string[] = paths) {
     if (this.active || this.lifetime.signal.aborted) return
     const discovering = scope === 'quick' || scope === 'full' || scope === 'combined'
-    const workspace = scope === 'all' || discovering
+    const workspace = scope === 'all' || discovering || scope === 'duplicates'
     let targets = workspace ? [] : [...new Set(paths)]
     if (!workspace && !targets.length) return
     const controller = new AbortController()
@@ -180,6 +183,16 @@ export class UsageService {
       ? { candidates: 0, missing: 0, unresolved: [], excluded: [] } : undefined
     this.update({ status: 'running', scope, paths: targets, issues: [], time: undefined, discovery: undefined,
       progress: { phase: workspace ? 'inventory' : 'notebooks', started, count: targets.length } })
+    if (scope === 'duplicates') {
+      const { report, files } = await checkDuplicates(signal, (phase, count) => {
+        if (!signal.aborted) this.update({ progress: { phase, started, count } })
+      })
+      if (this.active !== controller) return
+      this.noteFiles(files, true)
+      this.active = undefined
+      this.update({ duplicates: report, status: report.canceled ? 'canceled' : 'done', time: report.time, progress: undefined })
+      return
+    }
     const issues: string[] = []
     const directories = new Map<string, number>()
     const scan = discovery(signal, issues)

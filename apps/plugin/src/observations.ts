@@ -3,7 +3,7 @@ import type { Availability, Observation, UsageSnapshot } from './usage'
 import { date } from './format'
 
 export const scopeNames = { current: '当前文件', selected: '已选文件', all: '全部资源',
-  quick: '快速检查缺失', full: '完整检查缺失', combined: '引用与缺失' }
+  quick: '快速检查缺失', full: '完整检查缺失', combined: '引用与缺失', duplicates: '检查重复文件' }
 
 // Membership follows the last applied check. Actions always use current
 // evidence, including the interval before a retired row leaves the list.
@@ -42,6 +42,7 @@ export function checkDescription(result?: Observation) {
 }
 
 export function summaryLabel(state: UsageSnapshot) {
+  if (state.scope === 'duplicates' && state.duplicates) return duplicateLabel(state.duplicates)
   const total = state.paths.length
   const complete = total > 0 && !state.issues.length && state.paths.every(path => {
     const result = state.latest.get(path)
@@ -52,6 +53,12 @@ export function summaryLabel(state: UsageSnapshot) {
     ? '缺失 ' + report.missing + (report.unresolved.length || state.issues.length ? ' · 有未确定项' : '')
     : complete ? '已查全' : '未查全'
   return [state.scope && scopeNames[state.scope], coverage, state.time && date(state.time), state.memoryOnly && '仅本次'].filter(Boolean).join(' · ')
+}
+
+export function duplicateLabel(report: NonNullable<UsageSnapshot['duplicates']>) {
+  const status = report.canceled ? '已取消' : report.gaps.length ? '未查全' : '已查全'
+  const count = report.groups.reduce((n, group) => n + group.length, 0)
+  return '重复 ' + report.groups.length + ' 组 · ' + count + ' 个文件 · ' + status + ' · ' + date(report.time)
 }
 
 export function knownCount(result?: Observation) {

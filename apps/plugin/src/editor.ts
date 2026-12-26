@@ -12,7 +12,8 @@ type Menu = IEventBusMap['open-menu-image']
 export function checkRequested(request: Reveal, usage: UsageService, inventory: Iterable<string>, partial: boolean,
   notify: (text: string) => void) {
   if (request.action !== 'check' || request.signal.aborted) return
-  if (checking(usage.getSnapshot())) notify('已有引用查询正在进行，请在结束后重试')
+  if (checking(usage.getSnapshot())) notify(usage.getSnapshot().scope === 'duplicates'
+    ? '正在检查重复文件，请在结束后重试' : '已有引用查询正在进行，请在结束后重试')
   else void usage.start('current', [request.file.path], partial, [...inventory])
 }
 

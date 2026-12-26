@@ -4,6 +4,7 @@ export type FileInfo = {
   observed?: number
   path: string
   updated?: number
+  statUpdated?: number
   size?: number
   local?: boolean
 }
@@ -109,7 +110,7 @@ export function catalog(files: FileInfo[], hints: Hint[], databases: Database[] 
 }
 
 export type SortKey = 'label' | 'ext' | 'updated' | 'size' | 'references'
-export type Mode = 'flat' | 'folder' | 'document'
+export type Mode = 'flat' | 'folder' | 'document' | 'duplicates'
 const collator = new Intl.Collator('zh-CN', { numeric: true })
 
 function matchesDoc(hint: BlockLocation, query: string) {
@@ -179,6 +180,16 @@ export function results(assets: Asset[], search: string, filters: Filters, key: 
     return file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)
       || [...file.documents.values()].some(([doc]) => matchesDoc(doc, query))
   })
+  return distinguish(matches).sort((left, right) => {
+    const a = key === 'references' ? count(left) : left[key]
+    const b = key === 'references' ? count(right) : right[key]
+    if (a == null || b == null) return Number(a == null) - Number(b == null)
+    const diff = typeof a === 'number' ? a - Number(b) : collator.compare(a, String(b))
+    return (ascending ? diff : -diff) || collator.compare(left.path, right.path)
+  })
+}
+
+export function distinguish(matches: Asset[]) {
   const labels = new Set<string>()
   const repeated = new Set<string>()
   const siblings = new Map<string, Asset[]>()
@@ -215,12 +226,6 @@ export function results(assets: Asset[], search: string, filters: Filters, key: 
     if (!repeated.has(file.label)) return file
     const suffix = suffixes.get(file)
     return { ...file, detail: file.folder + (suffix ? ' · ' + suffix : '') }
-  }).sort((left, right) => {
-    const a = key === 'references' ? count(left) : left[key]
-    const b = key === 'references' ? count(right) : right[key]
-    if (a == null || b == null) return Number(a == null) - Number(b == null)
-    const diff = typeof a === 'number' ? a - Number(b) : collator.compare(a, String(b))
-    return (ascending ? diff : -diff) || collator.compare(left.path, right.path)
   })
 }
 
@@ -246,7 +251,7 @@ function folders(files: Asset[]) {
   return files.length ? [tree.get('assets')!] : []
 }
 
-export function groups(files: Asset[], mode: Mode, search: string): Group[] {
+export function groups(files: Asset[], mode: Exclude<Mode, 'duplicates'>, search: string): Group[] {
   if (mode === 'flat') return [{ key: '', title: '', files }]
   if (mode === 'folder') return folders(files)
   const grouped = new Map<string, Group>()

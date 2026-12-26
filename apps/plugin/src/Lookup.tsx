@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { ArrowUpRight, Database as DatabaseIcon, FileText, LoaderCircle, X } from 'lucide-react'
 import type { Asset, BlockLocation, Database } from './assets'
 import { date, excerptText } from './format'
-import { checking, displayCount, scopeNames } from './observations'
+import { checking, displayCount, duplicateLabel, scopeNames } from './observations'
 import type { Observation, UsageScope, UsageSnapshot } from './usage'
 
 type StatusProps = { state: UsageSnapshot; cancel: () => void }
@@ -21,6 +21,8 @@ function progressText({ progress, scope, status }: UsageSnapshot) {
   if (status === 'canceling') return '正在取消…'
   if (!progress || !scope) return '正在查询…'
   const { phase, count } = progress
+  if (phase === 'sizes') return '检查重复 · 核实 ' + count + ' 个文件的大小'
+  if (phase === 'compare') return '检查重复 · 比较 ' + count + ' 个候选文件'
   if (phase === 'discovery') return scopeNames[scope] + ' · 收集路径…'
   if (phase === 'verification') return '核实文件状态 · ' + count + ' 个路径'
   if (phase === 'inventory') return count ? '清点目录 · 已发现 ' + count + ' 个文件' : '正在清点资源目录…'
@@ -94,6 +96,7 @@ export function CheckMenu({ state, current, size, total, partial, start, cancel 
     <button onClick={() => start('full')}>完整检查缺失<small>含已关闭和数据库</small></button>
     <button onClick={() => start('combined')}>检查引用与缺失<small>全部资源</small></button>
     <p>检查已保存的普通笔记本（含已关闭）和数据库，可能需要一些时间。</p>
+    <button onClick={() => start('duplicates')}>检查重复文件<small>全部本地文件 · 只读</small></button>
   </div>
 }
 
@@ -132,6 +135,21 @@ export function ReferenceRows<T>({ items, children }: { items: T[]; children: (i
       显示更多（剩余 {items.length - limit} 个）
     </button>}
   </>
+}
+
+export function DuplicateSummary({ report, close, show }: {
+  report: NonNullable<UsageSnapshot['duplicates']>; close: () => void; show: () => void
+}) {
+  return <div className="popup check-summary" role="dialog" aria-label="重复检查详情">
+    <header>重复检查详情<button aria-label="关闭详情" onClick={close}><X /></button></header>
+    <strong>{duplicateLabel(report)}</strong>
+    <p>清点到 {report.total} 个文件。仅记录检查时内容一致的本地文件，文件变化后请重新检查。</p>
+    {report.canceled && <p>检查已取消，仅保留已确认的比较，剩余文件未查完。</p>}
+    {!!report.gaps.length && <Disclosure summary={'未查全原因（' + report.gaps.length + '）'}>
+      <ReferenceRows items={report.gaps}>{(reason, i) => <small key={i}>{reason}</small>}</ReferenceRows>
+    </Disclosure>}
+    <button className="reapply" onClick={show}>查看重复文件<ArrowUpRight /></button>
+  </div>
 }
 
 export function CheckSummary({ state, close }: { state: UsageSnapshot; close: () => void }) {

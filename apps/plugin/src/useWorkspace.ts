@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { UsageService } from './usage'
 import type { Inbox, Reveal } from './editor'
 import { catalog, type Database, type FileInfo, type Hint } from './assets'
-import { indexedDatabases, indexedLocations, inventory, readOrder } from './workspace'
+import { beginRead, indexedDatabases, indexedLocations, inventory, readOrder } from './workspace'
 import { sizeQueue } from './sizes'
 import { dailyFolder } from './dailyImport'
 
@@ -50,24 +50,26 @@ export function useWorkspace(inbox: Inbox, usage: UsageService) {
     const request = new AbortController()
     const { signal } = request
     const files = workspaceFiles()
+    const since = beginRead()
     let snapshot: Exclude<Listing, string> = { files: [], partial: true, reading: true }
     function update(data: Exclude<Listing, string>) {
       if (signal.aborted) return
       usage.noteFiles(data.files)
       const merged = files.merge(data.files, true)
-      sizes.append(merged.slice(snapshot.files.length))
+      sizes.append(merged.filter((file, index) => file !== snapshot.files[index]))
       snapshot = { ...data, files: merged }
       setListing(snapshot)
     }
     function arrive(incoming: FileInfo[]) {
       const merged = files.merge(incoming)
       if (merged.length !== snapshot.files.length || merged.some((file, i) => file !== snapshot.files[i])) {
-        sizes.append(merged.slice(snapshot.files.length))
+        sizes.append(merged.filter((file, index) => file !== snapshot.files[index]))
         snapshot = { ...snapshot, files: merged }
         setListing(snapshot)
       }
     }
-    const unsubscribe = usage.onRecovery(arrive)
+    // A comparison started before this refresh may finish after its files disappeared.
+    const unsubscribe = usage.onRecovery(batch => arrive(batch.filter(file => readOrder(file) >= since)))
     const disconnect = inbox.connect((incoming, target) => {
       usage.noteFiles(incoming)
       arrive(incoming)
