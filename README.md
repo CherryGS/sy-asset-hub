@@ -22,7 +22,7 @@ Finish syncing, pause editing and synchronization on other devices, and check av
 
 Migration rewrites references. Once verified, originals move to `asset-hub-backups/` at the workspace root alongside a recovery manifest. **Backups stay on the device running the kernel, outside SiYuan’s built-in sync, and require roughly one additional copy of the selected files.** New paths, reference updates and removal of old paths participate in normal sync. After an interruption, inspect the manifest, both paths and SiYuan history. Copying an original back alone does not restore its references.
 
-Each run has a separate directory. See `manifest.json` for planned paths, `progress/` for execution records and `originals/` for backed-up files. Stopping can leave copies under `stage/` or in dated folders. Check which paths are in use before handling those copies.
+Each run has a separate directory. See `manifest.json` for planned paths, `progress/` for execution records and `originals/` for backed-up files. Larger runs use numbered subfolders. Follow the `backup` path for each file in the manifest and read progress files in numerical order across subfolders. Stopping can leave copies under `stage/` or in dated folders. Check which paths are in use before handling those copies.
 
 ## Local installation
 

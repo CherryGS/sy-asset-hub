@@ -7,7 +7,7 @@ import type { Observation, UsageScope, UsageSnapshot } from './usage'
 
 type StatusProps = { state: UsageSnapshot; cancel: () => void }
 
-function Elapsed({ started }: { started: number }) {
+export function Elapsed({ started }: { started: number }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)

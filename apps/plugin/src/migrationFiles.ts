@@ -82,13 +82,16 @@ export function unchanged(expected: Identity, actual: Identity) {
   }
 }
 
-export async function verify(source: Identity, target: string, signal: AbortSignal, expected?: Identity) {
-  const files = inspectFiles(signal)
-  unchanged(source, await files.asset(source.path))
-  const copy = await files.asset(target)
+export async function verify(source: Identity, target: string, signal: AbortSignal, expected?: Identity,
+  before = inspectFiles(signal)) {
+  unchanged(source, await before.asset(source.path))
+  const copy = await before.asset(target)
   if (expected) unchanged(expected, copy)
+  // Lazy directory reads start at EOF. Never reuse the pre-read snapshot
+  // or another pair's post-read snapshot to validate these two paths.
+  const after = inspectFiles(signal)
   if (source.size !== copy.size || !await equal(source, copy, localReader, async file => {
-    const current = await inspectFiles(signal).asset(file.path)
+    const current = await after.asset(file.path)
     unchanged(file.path === source.path ? source : copy, current)
     return current
   }, signal)) throw new Error('副本与原件内容不符')
@@ -109,11 +112,12 @@ export async function guard(expected: string, signal: AbortSignal) {
 
 // Never truncate the original manifest. Each checkpoint has a new name, so a
 // lost reply or interrupted write leaves earlier recovery instructions intact.
-export async function record(expected: string, path: string, data: object, signal: AbortSignal) {
+export async function record(expected: string, path: string, data: object, signal: AbortSignal,
+  before = inspectFiles(signal)) {
   const form = new FormData()
   form.append('path', path)
   form.append('file', new Blob([JSON.stringify(data, null, 2)]), path.split('/').at(-1))
-  await inspectFiles(signal).inspect(path, 'absent')
+  await before.inspect(path, 'absent')
   await guard(expected, signal)
   signal.throwIfAborted()
   const response = await fetch('/api/file/putFile', { method: 'POST', body: form })

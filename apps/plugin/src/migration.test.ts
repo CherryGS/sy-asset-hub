@@ -27,10 +27,11 @@ function host() {
   const files = new Map([[source, 'ABC'], ['/data/assets/' + other, 'X'], ['/data/assets/2020/' + name, 'nested']])
   const links = new Set<string>()
   const mutations: string[] = []
+  const visits = { progress: 0, originals: 0 }
   const config = {
     workspaceDir: 'Z:/workspace', updated: 1000, references: notes, applied: false, occupied: false,
     missing: false, skipped: ['secret'], dryRunFlag: true, wrongCopy: false, wrongCell: false, lostReply: false,
-    afterCopy: () => {}, afterApply: () => {}, afterMove: () => {},
+    afterCopy: () => {}, afterApply: () => {}, afterMove: () => {}, onRead: () => {},
   }
   const stored = vi.fn()
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: stored })
@@ -58,6 +59,8 @@ function host() {
           const parts = key.slice(prefix.length).split('/')
           names.set(parts[0], parts.length > 1)
         }
+        if (prefix.includes('/progress/')) visits.progress += names.size
+        if (prefix.includes('/originals/')) visits.originals += names.size
         return ok([...names].map(([name, isDir]) => ({
           name, isDir, isSymlink: links.has(prefix + name), updated: 1,
         })))
@@ -69,7 +72,9 @@ function host() {
       }
       case 'findAssetReferences':
         return ok({ skippedNotebooks: config.skipped, items: config.missing ? [] : body.paths.map((p: string) => item(p)) })
-      case 'getFile': return new Response(files.get(file))
+      case 'getFile':
+        config.onRead()
+        return new Response(files.get(file))
       case 'putFile': {
         const path = String(form!.get('path'))
         if (files.has(path)) throw new Error('overwritten')
@@ -108,7 +113,15 @@ function host() {
       default: throw new Error(route)
     }
   })
-  return { files, links, mutations, config, stored }
+  return { files, links, mutations, config, stored, visits }
+}
+
+async function batch(count: number) {
+  const state = host()
+  const paths = Array.from({ length: count }, (_, i) => 'assets/batch-' + i + '-20261226010101-abc1234.txt')
+  for (const file of paths) state.files.set('/data/' + file, file)
+  const review = await previewMigration(abort().signal)
+  return { ...state, paths, review }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -163,6 +176,48 @@ describe('root-only migration', () => {
     await blocked()
   })
 
+  it('reports both content passes while reading, counting completed comparisons before relinking', async () => {
+    const { config, mutations } = host()
+    const review = await previewMigration(abort().signal)
+    const messages: string[] = []
+    const reads: string[] = []
+    config.onRead = () => { reads.push(messages.at(-1)!) }
+    await executeMigration(review, new Set([path, 'assets/' + other]), abort().signal, message => {
+      messages.push(message)
+      if (message.startsWith('校验副本内容')) expect(mutations).not.toContain('dry')
+      if (message.startsWith('改写前复核副本')) expect(mutations).not.toContain('apply')
+    })
+    expect(messages.filter(message => /校验副本内容|改写前复核副本/.test(message))).toEqual([
+      '校验副本内容 0 / 2', '校验副本内容 1 / 2', '校验副本内容 2 / 2',
+      '改写前复核副本 0 / 2', '改写前复核副本 1 / 2', '改写前复核副本 2 / 2',
+    ])
+    expect(reads[0]).toBe('校验副本内容 0 / 2')
+    expect(reads[4]).toBe('改写前复核副本 0 / 2')
+    expect(messages.at(-1)).toBe('保存迁移结果…')
+  })
+
+  it('retains both originals when stopped during paired checks', async () => {
+    const { config, files, mutations } = host()
+    const stop = abort()
+    const review = await previewMigration(stop.signal)
+    config.onRead = () => stop.abort()
+    const report = await executeMigration(review, new Set([path, 'assets/' + other]), stop.signal, undefined, abort().signal)
+    expect(report.rows.map(row => row.status)).toEqual(['stopped', 'stopped'])
+    expect(mutations).not.toContain('dry')
+    expect(files.get(source)).toBe('ABC')
+    expect(files.get('/data/assets/' + other)).toBe('X')
+  })
+
+  it('re-reads directory evidence after streaming and isolates a failed pair member', async () => {
+    const { config, links, files } = host()
+    const review = await previewMigration(abort().signal)
+    config.onRead = () => links.add(destination)
+    const report = await executeMigration(review, new Set([path, 'assets/' + other]), abort().signal)
+    expect(report.rows.find(row => row.path === path)?.status).toBe('failed')
+    expect(report.rows.find(row => row.path === 'assets/' + other)?.status).toBe('done')
+    expect(files.get(source)).toBe('ABC')
+  })
+
   it('verifies copies, preserves occurrences, records history, and moves only checked originals', async () => {
     const { files, mutations } = host()
     const review = await previewMigration(abort().signal)
@@ -177,6 +232,53 @@ describe('root-only migration', () => {
     expect(JSON.parse(files.get(mutations[0])!).mappings[0]).toMatchObject({ source, target: destination, backup: original })
     expect(mutations.filter(p => ['dry', 'apply', original].includes(p))).toEqual(['dry', 'apply', original])
     expect(JSON.parse(files.get(mutations.at(-1)!)!)).toMatchObject({ phase: 'end', historyPath: 'history/fixture' })
+  })
+
+  it('keeps all 114 backups and 232 ordered checkpoints without re-enumerating a growing flat directory', async () => {
+    const { files, paths, review, mutations, visits } = await batch(114)
+    const report = await executeMigration(review, new Set(paths), abort().signal)
+    expect(report.rows.filter(row => row.status === 'done')).toHaveLength(114)
+    const { mappings } = JSON.parse(files.get(review.backup + '/manifest.json')!)
+    expect(mappings).toHaveLength(114)
+    for (const [i, file] of paths.entries()) {
+      expect(files.get(mappings[i].backup)).toBe(file)
+      expect(files.has('/data/' + file)).toBe(false)
+    }
+    const logs = mutations.filter(path => path.startsWith(review.backup + '/progress/'))
+    expect(logs).toHaveLength(232)
+    expect([...logs].sort()).toEqual(logs)
+    expect(logs.map(path => Number(path.split('/').at(-1)!.slice(0, -5)))).toEqual(Array.from({ length: 232 }, (_, i) => i + 1))
+    expect(JSON.parse(files.get(logs.at(-1)!)!).phase).toBe('end')
+    // Two directory passes per write. A flat layout visits 232² and 114² entries.
+    expect(visits.progress).toBeLessThan(232 ** 2 / 5)
+    expect(visits.originals).toBeLessThan(114 ** 2 / 3)
+  }, 15000)
+
+  it('keeps manifest paths stable across skipped rows and rejects an occupied backup', async () => {
+    const { files, paths, review, config } = await batch(18)
+    const occupied = review.backup + '/originals/0002/' + paths[16].slice(7)
+    config.afterApply = () => files.set(occupied, 'existing')
+    files.delete('/data/' + paths[0])
+    const report = await executeMigration(review, new Set(paths), abort().signal)
+    expect(report.rows.filter(row => row.status === 'failed').map(row => row.path)).toEqual([paths[0], paths[16]])
+    expect(files.get(occupied)).toBe('existing')
+    expect(files.get('/data/' + paths[16])).toBe(paths[16])
+    const { mappings } = JSON.parse(files.get(review.backup + '/manifest.json')!)
+    expect(files.get(mappings[17].backup)).toBe(paths[17])
+  })
+
+  it('stops at an unsafe progress subdirectory and leaves the previous checkpoint intact', async () => {
+    const { files, paths, links, config, review } = await batch(8)
+    const folder = review.backup + '/progress/0002'
+    config.afterApply = () => {
+      files.set(folder + '/sentinel', 'existing')
+      links.add(folder)
+    }
+    const report = await executeMigration(review, new Set(paths), abort().signal)
+    expect(report.issue).toContain('无法确认普通文件或目录')
+    expect(files.has(folder + '/00000017.json')).toBe(false)
+    expect(files.has(review.backup + '/progress/0001/00000016.json')).toBe(true)
+    expect(files.get('/data/' + paths[7])).toBe(paths[7])
   })
 
   it.each(['workspace', 'metadata', 'reference', 'collision', 'bytes', 'flag', 'cell', 'reply'] as const)(

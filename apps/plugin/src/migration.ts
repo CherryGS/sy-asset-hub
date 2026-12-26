@@ -22,6 +22,14 @@ const runRoot = '/asset-hub-backups/'
 const original = (row: Eligible) => '/data/' + row.path
 const destination = (row: Eligible) => '/data/' + row.target
 
+// SiYuan lists and stats every sibling for each path check. Balance the
+// number of folders and entries per folder, keeping small runs flat.
+function page(index: number, total: number) {
+  if (total <= 16) return ''
+  const size = Math.max(16, Math.ceil(Math.sqrt(total)))
+  return String(Math.floor(index / size) + 1).padStart(4, '0') + '/'
+}
+
 async function lookup(rows: { path: string; target: string }[], books: Books, signal: AbortSignal) {
   const paths = rows.flatMap(row => [row.path, row.target])
   const data = await post('/api/asset/findAssetReferences', { paths: paths.map(path => requestPath(path)!) }, signal)
@@ -43,7 +51,7 @@ export async function previewMigration(signal: AbortSignal, progress?: Progress)
       Object.assign(row, await files.asset(row.path))
       await files.vacant(row.target)
     } catch (error) { row.reason = explain(error) }
-    if (++processed % 16 === 0) progress?.('核对本地文件 ' + processed + ' / ' + candidates.length)
+    if (++processed % 16 === 0 || processed === candidates.length) progress?.('核对本地文件 ' + processed + ' / ' + candidates.length)
   })
   const ready = candidates.filter(row => !row.reason)
   if (ready.length) {
@@ -95,7 +103,9 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   report.rows = [...results.values()]
   const copies = new Map<string, Identity>()
   const stage = (row: Eligible) => backup + '/stage/' + row.path.slice(7)
-  const saved = (row: Eligible) => backup + '/originals/' + row.path.slice(7)
+  // Assign paths before any filtering so skipped rows never shift the manifest.
+  const originals = new Map(files.map((row, i) => [row.path, backup + '/originals/' + page(i, files.length) + row.path.slice(7)]))
+  const saved = (row: Eligible) => originals.get(row.path)!
   const mappings = files.map(row => ({
     source: original(row), target: destination(row), stage: stage(row), backup: saved(row),
     size: row.size, updated: row.statUpdated, created: row.created, count: row.count,
@@ -106,9 +116,12 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     if ((await files.inspect(manifest, 'file'))?.updated !== recorded) throw new Error('恢复清单已变化')
   }
   async function checkpoint(phase: string, details: object, stop = signal) {
-    await requireManifest(inspectFiles(stop))
-    return record(dir, backup + '/progress/' + String(++step).padStart(8, '0') + '.json',
-      { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop)
+    const before = inspectFiles(stop)
+    await requireManifest(before)
+    // Four run-wide records plus two per original, including the final report.
+    const folder = backup + '/progress/' + page(step, 4 + 2 * files.length)
+    return record(dir, folder + String(++step).padStart(8, '0') + '.json',
+      { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop, before)
   }
   function fail(row: Eligible, reason: string) {
     Object.assign(results.get(row.path)!, { status: 'failed', reason })
@@ -133,15 +146,26 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     }
     return rows.filter(pending)
   }
-  async function checkCopies(rows: Eligible[]) {
-    for (const row of rows) {
-      try {
-        const copy = await verify(row, row.target, signal, copies.get(row.path))
-        copies.set(row.path, copy)
-      } catch (error) {
-        signal.throwIfAborted()
-        fail(row, explain(error))
-      }
+  async function checkCopies(rows: Eligible[], label: string) {
+    let checked = 0
+    const show = () => progress?.(label + ' ' + checked + ' / ' + rows.length)
+    if (rows.length) show()
+    // Each comparison holds two body streams. Leave connections available
+    // for metadata checks and the host. Only share the initial directory pass.
+    for (let i = 0; i < rows.length; i += 2) {
+      signal.throwIfAborted()
+      const before = inspectFiles(signal)
+      await Promise.all(rows.slice(i, i + 2).map(async row => {
+        try {
+          const copy = await verify(row, row.target, signal, copies.get(row.path), before)
+          copies.set(row.path, copy)
+        } catch (error) {
+          signal.throwIfAborted()
+          fail(row, explain(error))
+        }
+        checked++
+        show()
+      }))
     }
     return rows.filter(pending)
   }
@@ -205,15 +229,16 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         fail(row, result.reason + ' · ' + explain(error))
       }
     }
+    progress?.('记录副本放置结果…')
     await checkpoint('copies', { rows: report.rows })
-    rows = await checkCopies(rows.filter(pending))
+    rows = await checkCopies(rows.filter(pending), '校验副本内容')
     if (rows.length) {
       progress?.('预检引用改写…')
       rows = await rewrite(rows, true)
     }
     if (rows.length) {
-      progress?.('复核副本与引用位置…')
-      rows = await checkCopies(await recheck(rows, false))
+      progress?.('复核改写前的引用位置…')
+      rows = await checkCopies(await recheck(rows, false), '改写前复核副本')
     }
     if (rows.length) {
       progress?.('正在改写引用，请勿编辑或同步…')
@@ -252,6 +277,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   }
   if (recorded != null && !lifetime.aborted) {
     try {
+      progress?.('保存迁移结果…')
       await checkpoint('end', { rows: report.rows, issue: report.issue }, lifetime)
     } catch {
       report.issue = [report.issue, '未能确认最终记录，请检查恢复清单和文件'].filter(Boolean).join(' · ')

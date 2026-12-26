@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { ProgressPanel } from './Lookup'
+import { Elapsed, ProgressPanel } from './Lookup'
 import { bytes } from './format'
 import { defaults, eligible, selection } from './migrationRules'
 import type { Report, Review } from './migration'
@@ -89,6 +89,7 @@ export function MigrationDialog({ state, usage }: { state: Migration; usage: Usa
       {state.phase === 'report' && <Results review={state.review} report={state.report} />}
       {(running || state.phase === 'preview') && <ProgressPanel active>
         <span>{running && state.stopping ? '正在停止，等待已提交的操作返回…' : state.message}</span>
+        <Elapsed started={state.started} />
         <button disabled={running && state.stopping} onClick={usage.closeMigration}>
           {running ? '停止迁移' : '取消预览'}
         </button>

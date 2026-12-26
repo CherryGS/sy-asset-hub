@@ -49,10 +49,10 @@ export type UsageSnapshot = {
 }
 
 export type Migration =
-  | { phase: 'preview'; message: string }
+  | { phase: 'preview'; message: string; started: number }
   | { phase: 'error'; message: string }
   | { phase: 'review'; review: Review }
-  | { phase: 'running'; review: Review; message: string; stopping: boolean }
+  | { phase: 'running'; review: Review; message: string; started: number; stopping: boolean }
   | { phase: 'report'; review: Review; report: Report }
 
 async function post(route: string, signal: AbortSignal, body: object = {}) {
@@ -355,8 +355,9 @@ export class UsageService {
   async previewMigration() {
     if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
     const task = this.migrating = new AbortController()
+    const started = Date.now()
     const progress = (message: string) => {
-      if (!task.signal.aborted) this.update({ migration: { phase: 'preview', message } })
+      if (!task.signal.aborted) this.update({ migration: { phase: 'preview', message, started } })
     }
     progress('读取根目录…')
     try {
@@ -375,8 +376,9 @@ export class UsageService {
     const current = this.snapshot.migration
     if (current?.phase !== 'review' || current.review !== review || !this.migrating || this.lifetime.signal.aborted) return
     const { signal } = this.migrating
+    const started = Date.now()
     const progress = (message: string) => {
-      if (!signal.aborted) this.update({ migration: { phase: 'running', message, review, stopping: false } })
+      if (!signal.aborted) this.update({ migration: { phase: 'running', message, started, review, stopping: false } })
     }
     progress('准备迁移…')
     const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal)
