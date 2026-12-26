@@ -7,7 +7,7 @@ import type { UsageService } from "../usage";
 import { requestPath } from "../usageEvidence";
 import { post, readNotebooks } from "../workspace";
 import { batchEvidence, mapping } from "./batchEvidence";
-import { destination, imageExtension, imagePath, manualDuration, type Operations } from "./manual";
+import { conversionFolder, destination, imageExtension, imagePath, invalidFolder, manualDuration, missingMonth, type Operations } from "./manual";
 import { savings, t } from "./results";
 import type { AvifOptions } from "./selection";
 
@@ -33,7 +33,8 @@ interface Actions {
   localSize(path: string, signal: AbortSignal): Promise<number>;
   readAsset(path: string, signal: AbortSignal): Promise<Uint8Array>;
   convert(path: string, signal: AbortSignal, deadline: number, quality: number): ReturnType<Operations["convert"]>;
-  upload(file: File, signal: AbortSignal): Promise<AssetUploadData>;
+  canUpload(folder: string, signal: AbortSignal): Promise<boolean>;
+  upload(file: File, folder: string, signal: AbortSignal): Promise<AssetUploadData>;
   relink(mappings: AssetRelinkMappingInput[], dryRun: boolean, signal: AbortSignal): Promise<AssetReferencesData>;
 }
 
@@ -69,6 +70,8 @@ async function prepare(rows: BatchRow[], actions: Actions, usage: UsageService, 
       mark(row, "skipped", t("不支持此扩展名，仅支持 PNG、JPEG 和 WebP", "Unsupported extension. Use PNG, JPEG or WebP."));
     } else if (imagePath(row.path) !== row.path) {
       mark(row, "skipped", t("路径无效或有歧义", "Invalid or ambiguous file path."));
+    } else if (!conversionFolder(row.path)) {
+      mark(row, "skipped", missingMonth());
     } else targets.push(reference(requestPath(row.path)!)!);
   }
   const files = new Set((await managedFiles(targets, signal)).map(file => file.path));
@@ -167,6 +170,11 @@ export function batchConversion(usage: UsageService, lifetime: AbortSignal, acti
           const { file, candidate } = result;
           const source = digest(new Uint8Array(await file.arrayBuffer()));
           const output = digest(new Uint8Array(await candidate.arrayBuffer()));
+          const folder = conversionFolder(row.path);
+          if (!folder || !await actions.canUpload(folder, signal)) {
+            mark(row, "skipped", invalidFolder());
+            continue;
+          }
           if (!writable()) return stop(disabled);
           if (unavailable(row)) {
             mark(row, "skipped", t("源文件已不可用", "Source no longer available."));
@@ -174,7 +182,7 @@ export function batchConversion(usage: UsageService, lifetime: AbortSignal, acti
           }
           touched.add(row.path);
           try {
-            row.destination = destination(await actions.upload(candidate, signal), candidate.name);
+            row.destination = destination(await actions.upload(candidate, folder, signal), candidate.name);
           } catch {
             // A lost or invalid reply can still mean the kernel stored the file.
           }

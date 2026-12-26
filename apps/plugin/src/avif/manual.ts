@@ -1,4 +1,5 @@
 import type { AssetReferencesData, AssetRelinkItemResult, AssetUploadData } from "siyuan";
+import { assetMonth } from "../assetMonth";
 import { reference } from "../reference";
 import { matches, noteTypes, requestPath } from "../usageEvidence";
 import { t, savings, type Notice } from "./results";
@@ -13,6 +14,20 @@ export function imagePath(raw: string) {
       imageExtension.test(asset.decoded)) return asset.decoded;
 }
 
+// The worker receives a basename only. Use the original managed path for
+// placement, before the kernel assigns the converted file a new ID.
+export function conversionFolder(path: string) {
+  if (imagePath(path) !== path) return;
+  const parent = path.slice(0, path.lastIndexOf("/"));
+  if (parent !== "assets") return parent;
+  const month = assetMonth(path.slice(parent.length + 1));
+  if (typeof month !== "string") return month.folder;
+}
+
+export const missingMonth = () => t("根目录原图没有有效的思源 ID，无法确定归档月份，已跳过",
+  "Skipped a root image without a valid SiYuan ID. Its filing month is unknown.");
+export const invalidFolder = () => t("无法确认 AVIF 保存目录，已跳过", "Skipped because the AVIF folder could not be verified.");
+
 export interface Target {
   path: string;
   editor?: { notebook: string; rootID: string; blockID: string };
@@ -21,7 +36,8 @@ export interface Target {
 
 export interface Operations {
   convert(): Promise<{ file: File; candidate: File } | Exclude<Outcome, File>>;
-  upload(file: File): Promise<AssetUploadData>;
+  canUpload(folder: string): Promise<boolean>;
+  upload(file: File, folder: string): Promise<AssetUploadData>;
   touched: Set<string>;
   matches(path: string, file: File): Promise<boolean>;
   relink(destination: string, dryRun: boolean): Promise<AssetReferencesData>;
@@ -73,6 +89,8 @@ export async function replace(target: Target, operations: Operations, notice: Av
   let failure = t("读取或转换图片失败，未替换引用", "Couldn’t read or convert the image. No references were updated.");
   try {
     if (!target.current()) return { text: stale, error: true };
+    const folder = conversionFolder(target.path);
+    if (!folder) return { text: missingMonth(), error: true };
     const result = await operations.convert();
     if (result === "insufficient") return { text: t("AVIF 体积未减小，保留原图", "The AVIF wasn’t smaller. Kept the original.") };
     if (result === "unsupported" || result === "unknown") {
@@ -83,11 +101,12 @@ export async function replace(target: Target, operations: Operations, notice: Av
     }
     if (typeof result === "string") return { text: failure, error: true };
     const { file, candidate } = result;
+    if (!await operations.canUpload(folder)) return { text: invalidFolder(), error: true };
     if (!target.current()) return { text: stale, error: true };
 
     failure = t("无法确认 AVIF 上传结果，未替换引用", "Couldn’t confirm the AVIF upload. No references were updated.") + unused;
     operations.touched.add(target.path);
-    const path = destination(await operations.upload(candidate), candidate.name);
+    const path = destination(await operations.upload(candidate, folder), candidate.name);
     if (!path || path === target.path) return { text: failure, error: true };
     operations.touched.add(path);
     failure = t("引用检查失败，未替换引用", "Reference check failed. No references were updated.") + unused;

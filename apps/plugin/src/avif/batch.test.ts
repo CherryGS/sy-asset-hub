@@ -5,11 +5,11 @@ import { conversionActions } from "./action";
 import type { BatchState } from "./batch";
 import { defaults, type Conversion, type Outcome } from "./selection";
 
-const first = "assets/a b.png";
-const encoded = "assets/a%20b.png";
-const second = "assets/c.JPEG";
-const third = "assets/d.webp";
-const fourth = "assets/e.png";
+const first = "assets/Notes/a b.png";
+const encoded = "assets/Notes/a%20b.png";
+const second = "assets/Notes/c.JPEG";
+const third = "assets/Notes/d.webp";
+const fourth = "assets/Notes/e.png";
 const paths = [first, second, third, fourth];
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
@@ -45,9 +45,17 @@ function setup(initializing = false) {
       { id: "book", name: "Notes", closed: true, encrypted: false },
       { id: "secret", name: "Secret", closed: false, encrypted: true },
     ] });
-    if (route.endsWith("/readDir")) return reply(body.path === "/data"
-      ? [{ name: "assets", isDir: true, isSymlink: false }]
-      : [...files.keys()].map(path => ({ name: path.slice(7), isDir: false, isSymlink: symlink.has(path) })));
+    if (route.endsWith("/readDir")) {
+      const folder = body.path.slice(6);
+      const prefix = folder ? folder + "/" : "";
+      const entries = new Map();
+      for (const path of files.keys()) {
+        if (!path.startsWith(prefix)) continue;
+        const [name, ...rest] = path.slice(prefix.length).split("/");
+        entries.set(name, { name, isDir: !!rest.length, isSymlink: symlink.has(prefix + name) });
+      }
+      return reply([...entries.values()]);
+    }
     if (route.endsWith("/statAsset")) return reply({ size: files.get(body.path)?.length, downloaded: !deferred.has(body.path) });
     if (route.endsWith("/findAssetReferences")) {
       lookups.push(body.paths);
@@ -69,6 +77,7 @@ function setup(initializing = false) {
     }
     terminate = terminate;
   });
+  const folders: FormDataEntryValue[] = [];
   const uploads: string[] = [];
   const upload = vi.fn((name: string) => {
     const path = "assets/real-" + uploads.length + ".avif";
@@ -79,6 +88,7 @@ function setup(initializing = false) {
   const write = vi.fn(async (route: string, body: FormData | typeof relinks[number]) => {
     if (body instanceof FormData && route.endsWith("/upload")) {
       const name = (body.get("file[]") as File).name;
+      folders.push(body.get("assetsDirPath")!);
       uploads.push(name);
       return { code: 0, data: upload(name) };
     }
@@ -106,7 +116,7 @@ function setup(initializing = false) {
     return session;
   }
   return { usage, actions, settings, config, files, symlink, deferred, lookups, modify, skippedNotebooks,
-    unavailableAttributeViews, uploads, upload, relinks, write, encode, terminate, showMessage, start, run, state };
+    unavailableAttributeViews, folders, uploads, upload, relinks, write, encode, terminate, showMessage, start, run, state };
 }
 
 afterEach(() => {
@@ -295,4 +305,34 @@ it.each(["disabled", "read-only", "unload", "dismiss", "read-only after upload"]
   if (kind === "read-only after upload") expect(f.relinks.map(call => call.dryRun)).toEqual([true]);
   else expect(f.write).not.toHaveBeenCalled();
   expect(f.usage.getSnapshot().converting).toBe(false);
+});
+
+it("directs each new AVIF to its original directory or the root source's ID month", async () => {
+  const f = setup();
+  const mixed = [
+    "assets/项目 资料/Screenshots/示例.png",
+    "assets/2020/11/other-20251231003001-abcdefg.webp",
+    "assets/root-20240229000000-abcdefg.png",
+    "assets/20210131070809-1234567.jpeg",
+    "assets/bad-20230229000000-abcdefg.png",
+    "assets/no-id.png",
+  ];
+  for (const path of mixed) f.files.set(path, new Uint8Array(100));
+  await f.run(mixed);
+  expect(f.folders).toEqual(["assets/项目 资料/Screenshots", "assets/2020/11", "assets/2024/02", "assets/2021/01"]);
+  expect(f.state().rows.map(row => row.status)).toEqual(["success", "success", "success", "success", "skipped", "skipped"]);
+  expect(f.state().rows[5].message).toContain("SiYuan ID");
+  expect(f.relinks[1].mappings[2].newPath).toBe("assets/real-3.avif");
+});
+
+it("never falls back to a root upload when the monthly folder cannot be trusted", async () => {
+  const f = setup();
+  const path = "assets/diagram-20240201112233-abc1234.png";
+  f.files.set(path, new Uint8Array(100));
+  f.files.set("assets/2024/02/file.txt", new Uint8Array(8));
+  f.symlink.add("assets/2024/02");
+  await f.run([path, second]);
+  expect(f.folders).toEqual(["assets/Notes"]);
+  expect(f.state().rows.map(row => row.status)).toEqual(["skipped", "success"]);
+  expect(f.state().rows[0].message).toContain("folder");
 });

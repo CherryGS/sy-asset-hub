@@ -1,5 +1,5 @@
 import type { APIFormData, AssetRelinkMappingInput, EventBus, IEventBusMap, UploadAssetRequestInput } from "siyuan";
-import { editorScope } from "../importScope";
+import { editorScope, inspectUploadFolder } from "../importScope";
 import { managedFiles, reference } from "../managedFile";
 import type { UsageService } from "../usage";
 import { requestPath } from "../usageEvidence";
@@ -94,8 +94,13 @@ export function conversionActions(bus: EventBus, usage: UsageService, options: (
   let menuVersion = 0;
   const enabled = () => !disposed && options().manual && window.siyuan.config?.readonly === false && !window.siyuan.isPublish;
 
-  async function upload(file: File, signal: AbortSignal) {
+  function canUpload(folder: string, signal: AbortSignal) {
+    return inspectUploadFolder(folder, signal).catch(() => false);
+  }
+
+  async function upload(file: File, folder: string, signal: AbortSignal) {
     const form = new FormData() as APIFormData<UploadAssetRequestInput>;
+    form.append("assetsDirPath", folder);
     form.append("file[]", file);
     const response = await host.fetchSyncPost("/api/asset/upload", form, undefined, false, signal);
     if (response.code !== 0) throw new Error("Upload failed");
@@ -132,7 +137,8 @@ export function conversionActions(bus: EventBus, usage: UsageService, options: (
         const result = await replace({ ...selection, current: () => !signal.aborted && current() }, {
           touched,
           convert: () => convert(path, signal, deadline, q, selection),
-          upload: file => upload(file, signal),
+          canUpload: folder => canUpload(folder, signal),
+          upload: (file, folder) => upload(file, folder, signal),
           async matches(asset, file) {
             const bytes = await readAsset(asset, signal, asset === path ? selection : undefined);
             if (bytes.length !== file.size) return false;
@@ -189,7 +195,7 @@ export function conversionActions(bus: EventBus, usage: UsageService, options: (
   return {
     resource,
     enabled,
-    batch: batchConversion(usage, lifetime.signal, { enabled, options, localSize, convert, upload, readAsset, relink }),
+    batch: batchConversion(usage, lifetime.signal, { enabled, options, localSize, convert, canUpload, upload, readAsset, relink }),
     stop() {
       disposed = true;
       lifetime.abort();

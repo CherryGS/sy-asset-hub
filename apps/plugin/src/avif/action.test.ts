@@ -7,8 +7,8 @@ import { defaults, type Conversion } from './selection'
 const notebook = '20261226000000-aaaaaaa'
 const rootID = '20261226000000-bbbbbbb'
 const blockID = '20261226000000-ccccccc'
-const path = 'assets/a b.png'
-const source = 'assets/a%20b.png'
+const path = 'assets/a b-20230208130724-abcdefg.png'
+const source = 'assets/a%20b-20230208130724-abcdefg.png'
 const destination = 'assets/a.avif'
 const ref = { type: 'link', notebook, rootID, blockID, oldPath: path, reference: source, relinkable: true }
 const original = new Uint8Array(100)
@@ -24,7 +24,7 @@ function setup() {
   const block = { dataset: { nodeId: blockID } }
   const element = { querySelector: () => image, isConnected: true, closest: (key: string) => key === '[data-node-id]' ? block : null }
   const protyle = { block: { rootID }, notebookId: notebook, disabled: false, wysiwyg: { element: { contains: () => true } } }
-  const row = { name: 'a b.png', isDir: false, isSymlink: false }
+  const row = { name: 'a b-20230208130724-abcdefg.png', isDir: false, isSymlink: false }
   const privateFiles: unknown[] = []
   const stat = { size: original.length, downloaded: true }
   const resources = new Map([['/' + source, original], ['/' + destination, candidate]])
@@ -41,7 +41,7 @@ function setup() {
     return Response.json({ code: 0, data })
   })
   vi.stubGlobal('fetch', fetch)
-  const encode = vi.fn((): File | undefined => new File([candidate], 'a b.avif', { type: 'image/avif' }))
+  const encode = vi.fn((): File | undefined => new File([candidate], 'a b-20230208130724-abcdefg.avif', { type: 'image/avif' }))
   const terminate = vi.fn()
   vi.stubGlobal('Worker', class {
     onmessage!: (event: { data: File }) => void
@@ -51,7 +51,7 @@ function setup() {
     }
     terminate = terminate
   })
-  const name = 'a b.avif'
+  const name = 'a b-20230208130724-abcdefg.avif'
   const upload = { succFiles: [{ index: 0, name, path: destination }], succMap: { [name]: destination } }
   const references = [{ ...ref }]
   const post = vi.fn(async (route: string, body: { dryRun?: boolean }) => {
@@ -94,6 +94,7 @@ it.each([true, false])('checks the bytes and relinks once after a dry run (edito
   const { run, post, usage, showMessage } = setup()
   await run(editor)
   expect(post).toHaveBeenCalledTimes(3)
+  expect((post.mock.calls[0][1] as FormData).get('assetsDirPath')).toBe('assets/2023/02')
   const mappings = [{ oldPath: source, newPath: destination }]
   expect(post.mock.calls.slice(1).map(call => call[1])).toEqual([{ mappings, dryRun: true }, { mappings, dryRun: false }])
   expect(showMessage.mock.calls[0][0]).toContain('Updated 1 reference')
@@ -123,7 +124,7 @@ it.each(['private', 'symlink', 'deferred', 'stale', 'timeout'])('stops before up
   if (kind === 'deferred') stat.downloaded = false
   if (kind === 'stale') encode.mockImplementationOnce(() => {
     image.dataset.src = 'assets/changed.png'
-    return new File([candidate], 'a b.avif')
+    return new File([candidate], 'a b-20230208130724-abcdefg.avif')
   })
   if (kind === 'timeout') encode.mockReturnValueOnce(undefined)
   await run()
@@ -146,10 +147,10 @@ it.each(['no refs', 'metadata', 'wrong block', 'unrelinkable', 'wrong path', 'so
     if (kind === 'wrong path') references[0].reference = 'assets/other.png'
     if (kind === 'source bytes') encode.mockImplementationOnce(() => {
       resources.set('/' + source, original.slice().fill(1))
-      return new File([candidate], 'a b.avif')
+      return new File([candidate], 'a b-20230208130724-abcdefg.avif')
     })
     if (kind === 'destination bytes') resources.set('/' + destination, candidate.slice().fill(1))
-    if (kind === 'unsafe upload') upload.succFiles[0].path = upload.succMap['a b.avif'] = 'assets/../a.avif'
+    if (kind === 'unsafe upload') upload.succFiles[0].path = upload.succMap['a b-20230208130724-abcdefg.avif'] = 'assets/../a.avif'
     await run(kind !== 'no refs' && kind !== 'metadata')
     expect(post).toHaveBeenCalledTimes(kind === 'unsafe upload' ? 1 : 2)
     expect(usage.getSnapshot().revision).toBe(1)

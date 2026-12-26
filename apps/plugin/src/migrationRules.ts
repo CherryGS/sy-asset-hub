@@ -1,3 +1,4 @@
+import { assetMonth } from './assetMonth'
 import { t } from './migrationMessages'
 import type { AssetReferencesData } from 'siyuan'
 import { safeSegment } from './assets'
@@ -46,15 +47,9 @@ export function propose(path: string): MigrationRow {
   const name = parts.at(-1)!
   if (systemFileNotice({ path }) || name.startsWith('.') || /\.sya$/i.test(name)) return { path, reason: t('internal') }
   if (!requestPath(path) || !parts.every(safeName)) return { path, reason: t('unsafePath') }
-  const match = /(?:^|-)(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-[a-z0-9]{7}(?:\.[^.]+)?$/.exec(name)
-  if (!match) return { path, reason: t('invalidId') }
-  const [, year, month, day, hour, minute, second] = match.map(Number)
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const days = [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (!year || !days[month] || !day || day > days[month] || hour > 23 || minute > 59 || second > 59) {
-    return { path, reason: t('invalidDate') }
-  }
-  return { path, target: 'assets/' + match.slice(1, 3).join('/') + '/' + name }
+  const month = assetMonth(name)
+  if (typeof month === 'string') return { path, reason: t(month) }
+  return { path, target: month.folder + '/' + name }
 }
 
 type Evidence = { count?: number; locations?: string; reason?: string }

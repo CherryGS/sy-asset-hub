@@ -58,25 +58,34 @@ export async function editorScope(notebook: string, root: string, path: string |
 export async function importScope(notebook: string, root: string, path: string | undefined, folder: string | undefined, signal: AbortSignal) {
   const scope = await editorScope(notebook, root, path, signal)
   if (scope !== 'global' || !folder) return scope
-
-  // Check each existing component before descending. The kernel creates missing directories.
   const existing = new Set<string>()
+  return await inspectUploadFolder(folder, signal, existing) ? { folder, existing } : 'unknown'
+}
+
+export async function inspectUploadFolder(folder: string, signal: AbortSignal, existing?: Set<string>) {
+  // Check each existing component before descending. The kernel creates missing directories.
+  const parts = folder.split('/')
+  if (parts[0] !== 'assets' || parts.length < 2 || !parts.every(safeSegment)) return false
   let directory = '/data'
-  for (const segment of folder.split('/')) {
+  for (const segment of parts) {
+    const key = segment.toLowerCase()
     const list = await entries(directory, signal)
     // A successful return to an exact path seen before submission confirms reuse.
     // Only use directories already needed here. Never crawl other months on import.
     const prefix = directory === '/data' ? '' : directory.slice('/data/'.length) + '/'
     let item
     for (const entry of list) {
-      if (!item && entry.name.toLowerCase() === segment) item = entry
-      if (prefix && entry.isDir === false && entry.isSymlink === false && safeSegment(entry.name) && !/[?#%]/.test(entry.name)) {
+      if (entry.name.toLowerCase() === key) {
+        if (item) return false
+        item = entry
+      }
+      if (existing && prefix && entry.isDir === false && entry.isSymlink === false && safeSegment(entry.name) && !/[?#%]/.test(entry.name)) {
         existing.add(prefix + entry.name)
       }
     }
     if (!item) break
-    if (item.isSymlink !== false || item.isDir !== true || item.name !== segment) return 'unknown'
+    if (item.isSymlink !== false || item.isDir !== true || item.name !== segment) return false
     directory += '/' + segment
   }
-  return { folder, existing }
+  return true
 }
