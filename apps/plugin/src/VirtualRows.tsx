@@ -1,7 +1,16 @@
-import { Fragment, useLayoutEffect, useMemo, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
+import { memo, useLayoutEffect, useMemo, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 import type { Group, Mode } from './assets'
 import { layout, mountedRanges, revealOffset, rowWindow, type Row } from './rows'
 import type { Reveal } from './editor'
+import { ThumbnailQueue, thumbnailQueue } from './thumbnailQueue'
+
+type RenderRow = (row: Row, index: number) => ReactNode
+
+// Scroll offsets belong to this window. The parent replaces renderRow when
+// selection, measurements or other browser state changes.
+const MountedRow = memo(function MountedRow({ row, index, render }: { row: Row; index: number; render: RenderRow }) {
+  return render(row, index)
+})
 
 export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow, onScroll, onCopy, children, reveal, onRevealed }: {
   reveal?: Reveal
@@ -10,7 +19,7 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
   mode: Mode
   collapsed: Set<string>
   list: RefObject<HTMLDivElement | null>
-  renderRow: (row: Row, index: number) => ReactNode
+  renderRow: RenderRow
   onWindow: (paths: string[]) => void
   onScroll: () => void
   onCopy: (event: ClipboardEvent) => void
@@ -20,6 +29,8 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
   const [top, setTop] = useState(0)
   const [height, setHeight] = useState(0)
   const [focus, setFocus] = useState<string>()
+  const [thumbnails] = useState(thumbnailQueue)
+  useLayoutEffect(() => () => thumbnails.clear(), [thumbnails])
   useLayoutEffect(() => {
     const node = list.current!
     function measure() {
@@ -57,7 +68,7 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
     spacer(range.start)
     for (let i = range.start; i < range.end; i++) {
       const row = rows[i]
-      content.push(<Fragment key={row.key}>{renderRow(row, i)}</Fragment>)
+      content.push(<MountedRow key={row.key} row={row} index={i} render={renderRow} />)
     }
     cursor = range.end
   }
@@ -66,8 +77,8 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
     role="listbox" aria-multiselectable="true" onCopy={onCopy}
     onFocus={event => setFocus(rows[Number(event.target.dataset.row)]?.key)}
     onBlur={() => setFocus(undefined)}
-    onScroll={event => { setTop(event.currentTarget.scrollTop); onScroll() }}>
-    {content}
+    onScroll={event => { thumbnails.pause(); setTop(event.currentTarget.scrollTop); onScroll() }}>
+    <ThumbnailQueue value={thumbnails}>{content}</ThumbnailQueue>
     {children}
   </div>
 }

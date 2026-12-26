@@ -1,6 +1,6 @@
 import { filterLabel, t } from './browserMessages'
 import { locale } from './i18n'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
 import type { Asset } from './assets'
 import { canPreview, imageBlob } from './workspace'
@@ -9,6 +9,7 @@ import { checkDescription, checking, displayCount, systemFileNotice } from './ob
 import { bytes, date, excerptText } from './format'
 import { useNightFilter } from './night/useNightFilter'
 import { CopyField } from './CopyField'
+import { ThumbnailQueue } from './thumbnailQueue'
 
 const icons: Record<string, typeof File> = {
   图片: FileImage, 视频: FileVideo, 音频: FileAudio, 文档: FileText, 压缩包: FileArchive, 代码与文本: FileCode,
@@ -20,30 +21,52 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
   const ref = useRef<HTMLSpanElement>(null)
   const { path, size, ext, updated } = file
   const filter = useNightFilter(path)
+  const queue = useContext(ThumbnailQueue)
   useEffect(() => {
     const request = new AbortController()
     let src = ''
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || request.signal.aborted) return
+    let cancel: (() => void) | undefined
+    let decoding: HTMLImageElement | undefined
+    async function load() {
       observer.disconnect()
-      imageBlob(path, size!, ext, request.signal).then(blob => {
-        if (!request.signal.aborted) {
-          src = URL.createObjectURL(blob)
-          setUrl(src)
+      try {
+        const blob = await imageBlob(path, size!, ext, request.signal)
+        if (request.signal.aborted) return
+        src = URL.createObjectURL(blob)
+        if (thumbnail && queue) {
+          decoding = new Image()
+          decoding.src = src
+          await decoding.decode()
         }
-      }).catch(() => {}) // Keep the icon or metadata if the file is unavailable.
+        if (!request.signal.aborted) setUrl(src)
+      } catch {
+        // A failed decode falls back to the icon without pinning the blob.
+        if (src && !request.signal.aborted) URL.revokeObjectURL(src)
+        src = ''
+      } finally {
+        decoding = undefined
+      }
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (request.signal.aborted) return
+      cancel?.()
+      if (!entries.at(-1)?.isIntersecting) return
+      if (thumbnail && queue) cancel = queue.schedule(load)
+      else void load()
     })
     observer.observe(ref.current!)
     return () => {
       observer.disconnect()
+      cancel?.()
       request.abort()
+      decoding?.removeAttribute('src')
       if (src) URL.revokeObjectURL(src)
     }
-  }, [path, size, ext, updated])
+  }, [path, size, ext, updated, thumbnail, queue])
   const Icon = icons[file.category] ?? File
   return <span ref={ref} className={thumbnail ? 'thumbnail' : 'picture'}>
     {url ? <img ref={filter} src={url} alt="" onError={() => setUrl('')}
-      onLoad={({ currentTarget }) => setResolution(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight)} />
+      onLoad={thumbnail ? undefined : ({ currentTarget }) => setResolution(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight)} />
       : thumbnail && <Icon />}
     {!thumbnail && resolution && <small>{resolution}</small>}
   </span>
@@ -51,7 +74,8 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
 
 export function FileIcon({ file }: { file: Asset }) {
   const Icon = icons[file.category] ?? File
-  return canPreview(file) && file.size! <= 1024 * 1024 ? <Picture file={file} thumbnail /> : <Icon />
+  return canPreview(file) && file.size! <= 1024 * 1024
+    ? <Picture key={file.path + ':' + file.size + ':' + file.updated} file={file} thumbnail /> : <Icon />
 }
 
 export function Details({ file }: { file: Asset }) {
