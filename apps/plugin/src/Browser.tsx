@@ -501,7 +501,8 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
             </div>
           })}
         </div>
-        <VirtualRows list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
+        {/* A fresh inventory also drops thumbnails, even for replacements with identical metadata. */}
+        <VirtualRows key={indexedAt} list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
           reveal={shown === reveal ? reveal : undefined} onRevealed={waiting || pendingSizes ? undefined : stopReveal}
           onCopy={event => {
             if (!selected.length) return

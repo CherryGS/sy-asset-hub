@@ -6,6 +6,7 @@ import { describe } from './assets'
 import { FileIcon } from './Details'
 import type { Row } from './rows'
 import { VirtualRows } from './VirtualRows'
+import { thumbnailQueue } from './thumbnailQueue'
 import { imageBlob } from './workspace'
 
 vi.mock('./navigation', () => ({ canOpen: () => true }))
@@ -47,6 +48,7 @@ afterEach(() => {
   observers.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 
@@ -72,6 +74,54 @@ it('renders only newly mounted rows on scroll but applies parent changes to exis
   expect(render.mock.calls.map(([, index]) => index)).toEqual([6, 7])
   mount((_, index) => <span>updated {index}</span>)
   expect(list.current!.textContent).toContain('updated 6')
+})
+
+it('reuses a small unfiltered frame during scroll and reloads a changed file at the same path', async () => {
+  const decode = vi.fn(async () => {})
+  vi.stubGlobal('Image', class {
+    naturalWidth = 2560
+    naturalHeight = 1440
+    decode = decode
+  })
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:original', revokeObjectURL: vi.fn() })
+  const drawImage = vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+  const frame = 'data:image/png;base64,Zm9v'
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(frame)
+  const render = (stamp: number) => (row: Row, index: number) =>
+    index === 0 && <FileIcon file={{ ...row.file!, statUpdated: stamp }} />
+  mount(render(1))
+  await act(async () => observers.values().next().value!(true))
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 560, 0, 1440, 1440, 0, 0, 48, 48)
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:original')
+  scroll(680)
+  expect(list.current!.querySelector('img')).toBeNull()
+  scroll(0)
+  expect(list.current!.querySelector('img')?.src).toBe(frame)
+  expect(observers.size).toBe(0)
+  expect(imageBlob).toHaveBeenCalledOnce()
+  expect(decode).toHaveBeenCalledOnce()
+  mount(render(2))
+  expect(list.current!.querySelector('img')).toBeNull()
+  await act(async () => {
+    observers.values().next().value!(true)
+    vi.advanceTimersByTime(110)
+  })
+  expect(imageBlob).toHaveBeenCalledTimes(2)
+  expect(decode).toHaveBeenCalledTimes(2)
+})
+
+it('evicts the least recently used frame, isolates lists and clears retained thumbnails', () => {
+  const queue = thumbnailQueue()
+  for (let i = 0; i < 256; i++) queue.remember(String(i), 'thumb' + i)
+  queue.remember('0', queue.peek('0')!)
+  queue.remember('256', 'new')
+  expect(queue.peek('0')).toBe('thumb0')
+  expect(queue.peek('1')).toBeUndefined()
+  expect(queue.peek('256')).toBe('new')
+  expect(thumbnailQueue().peek('0')).toBeUndefined()
+  queue.clear()
+  expect(queue.peek('0')).toBeUndefined()
 })
 
 it('loads only still visible thumbnails after scrolling, bounding concurrent decodes and canceling on close', async () => {

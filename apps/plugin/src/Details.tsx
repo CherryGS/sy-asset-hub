@@ -9,20 +9,25 @@ import { checkDescription, checking, displayCount, systemFileNotice } from './ob
 import { bytes, date, excerptText } from './format'
 import { useNightFilter } from './night/useNightFilter'
 import { CopyField } from './CopyField'
-import { ThumbnailQueue } from './thumbnailQueue'
+import { ThumbnailQueue, thumbnailFrame } from './thumbnailQueue'
 
 const icons: Record<string, typeof File> = {
   图片: FileImage, 视频: FileVideo, 音频: FileAudio, 文档: FileText, 压缩包: FileArchive, 代码与文本: FileCode,
 }
 
-function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean }) {
-  const [url, setUrl] = useState('')
+function Picture({ file, thumbnailKey }: { file: Asset; thumbnailKey?: string }) {
+  const queue = useContext(ThumbnailQueue)
+  const [cached] = useState(() => thumbnailKey && queue?.peek(thumbnailKey))
+  const [url, setUrl] = useState(cached ?? '')
   const [resolution, setResolution] = useState('')
   const ref = useRef<HTMLSpanElement>(null)
   const { path, size, ext, updated } = file
   const filter = useNightFilter(path)
-  const queue = useContext(ThumbnailQueue)
   useEffect(() => {
+    if (cached && thumbnailKey && queue) {
+      queue.remember(thumbnailKey, cached)
+      return
+    }
     const request = new AbortController()
     let src = ''
     let cancel: (() => void) | undefined
@@ -33,10 +38,19 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
         const blob = await imageBlob(path, size!, ext, request.signal)
         if (request.signal.aborted) return
         src = URL.createObjectURL(blob)
-        if (thumbnail && queue) {
+        if (thumbnailKey && queue) {
           decoding = new Image()
           decoding.src = src
           await decoding.decode()
+          if (request.signal.aborted) return
+          const frame = thumbnailFrame(decoding)
+          if (frame) {
+            URL.revokeObjectURL(src)
+            src = ''
+            queue.remember(thumbnailKey, frame)
+            setUrl(frame)
+            return
+          }
         }
         if (!request.signal.aborted) setUrl(src)
       } catch {
@@ -51,7 +65,7 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
       if (request.signal.aborted) return
       cancel?.()
       if (!entries.at(-1)?.isIntersecting) return
-      if (thumbnail && queue) cancel = queue.schedule(load)
+      if (thumbnailKey && queue) cancel = queue.schedule(load)
       else void load()
     })
     observer.observe(ref.current!)
@@ -62,8 +76,9 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
       decoding?.removeAttribute('src')
       if (src) URL.revokeObjectURL(src)
     }
-  }, [path, size, ext, updated, thumbnail, queue])
+  }, [path, size, ext, updated, thumbnailKey, queue, cached])
   const Icon = icons[file.category] ?? File
+  const thumbnail = !!thumbnailKey
   return <span ref={ref} className={thumbnail ? 'thumbnail' : 'picture'}>
     {url ? <img ref={filter} src={url} alt="" onError={() => setUrl('')}
       onLoad={thumbnail ? undefined : ({ currentTarget }) => setResolution(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight)} />
@@ -74,8 +89,9 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
 
 export function FileIcon({ file }: { file: Asset }) {
   const Icon = icons[file.category] ?? File
-  return canPreview(file) && file.size! <= 1024 * 1024
-    ? <Picture key={file.path + ':' + file.size + ':' + file.updated} file={file} thumbnail /> : <Icon />
+  if (!canPreview(file) || file.size! > 1024 * 1024) return <Icon />
+  const key = [file.path, file.size, file.updated, file.statUpdated].join('\0')
+  return <Picture key={key} file={file} thumbnailKey={key} />
 }
 
 export function Details({ file }: { file: Asset }) {
