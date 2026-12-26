@@ -1,7 +1,30 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { CheckSummary, ReferenceRows } from './Lookup'
+import { CheckMenu, CheckSummary, DocumentLinks, ReferenceRows } from './Lookup'
+import { setLocale } from './i18n'
 import type { UsageSnapshot } from './usage'
+
+it('localizes check scopes, progress and reference labels while preserving document names', ({ onTestFinished }) => {
+  setLocale('en')
+  onTestFinished(() => setLocale('zh-CN'))
+  const state: UsageSnapshot = {
+    status: 'idle', paths: [], issues: [], memoryOnly: false,
+    latest: new Map(), previous: new Map(), notebooks: new Map(),
+  }
+  const menu = () => renderToStaticMarkup(<CheckMenu state={state} size={2} total={11} partial={false}
+    start={() => {}} cancel={() => {}} />)
+  expect(menu()).toContain('Unfiltered · 11')
+  expect(menu()).not.toMatch(/\p{Script=Han}/u)
+  state.status = 'running'
+  state.scope = 'selected'
+  state.progress = { phase: 'lookup', started: Date.now(), count: 2 }
+  expect(menu()).toContain('Selected files · Checking references (files: 2)')
+  const link = renderToStaticMarkup(<DocumentLinks name="我的文档" path="" open={() => {}}
+    links={[{ target: 'doc', kind: '题头图' }]} />)
+  expect(link).toContain('我的文档')
+  expect(link).toContain('Title image')
+  expect(link).not.toContain('题头图')
+})
 
 it('defers rendering canceled file paths until the reason is expanded', () => {
   const paths = Array.from({ length: 10000 }, (_, i) => 'assets/file ' + i + '.png')

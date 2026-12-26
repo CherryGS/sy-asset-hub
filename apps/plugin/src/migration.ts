@@ -1,10 +1,11 @@
+import { t } from './migrationMessages'
 import type { AssetReferencesData } from 'siyuan'
 import { desktopReads } from './desktopReads'
 import { bounded } from './discovery'
 import { evidence, pathKey, propose, selection, type MigrationScope, type Eligible, type MigrationRow } from './migrationRules'
 import { automaticReport, type Publication } from './migrationHistory'
-import type { Checks, Operation, Snapshot, verdicts } from './migrationEvidence'
-import { guard, inspectFiles, record, unchanged, workspace, supportedKernel, type Identity } from './migrationFiles'
+import type { Checks, Operation, Snapshot, Verdict } from './migrationEvidence'
+import { MigrationError, guard, inspectFiles, record, unchanged, workspace, supportedKernel, type Identity } from './migrationFiles'
 import { requestPath } from './usageEvidence'
 import { post, readNotebooks } from './workspace'
 
@@ -25,7 +26,7 @@ type Folder = { source: string; backup: string; status: 'moved' | 'kept' | 'rest
 type Cleanup = { total: number; folders: Folder[]; warning?: string }
 export type Report = { publication?: Publication; rows: Outcome[]; touched: Set<string>; historyPath?: string; issue?: string; cleanup?: Cleanup }
 type Books = Awaited<ReturnType<typeof readNotebooks>>
-const explain = (error: unknown) => error instanceof Error && error.message || '思源未能完成操作'
+const explain = (error: unknown) => error instanceof Error && error.message || t('failed')
 const bookScope = (books: Books) => JSON.stringify([...books.values()].map(book => [book.id, book.encrypted]).sort())
 // Limit outstanding file mutations independently of the two streaming comparisons.
 export const groupSize = 16
@@ -83,7 +84,7 @@ export async function previewMigration(signal: AbortSignal, scope: MigrationScop
   const { rows, placed } = await files.enumerate(scope)
   const conflicts = collisions(rows)
   for (const row of rows) {
-    if (row.target && conflicts.has(pathKey(row.target))) row.reason = '多个文件指向同一目标'
+    if (row.target && conflicts.has(pathKey(row.target))) row.reason = t('collision')
   }
   const candidates = rows.filter((row): row is MigrationRow & { target: string } => !!row.target && !row.reason)
   let processed = 0
@@ -92,21 +93,21 @@ export async function previewMigration(signal: AbortSignal, scope: MigrationScop
       Object.assign(row, await files.asset(row.path))
       await files.vacant(row.target)
     } catch (error) { row.reason = explain(error) }
-    if (++processed % 16 === 0 || processed === candidates.length) progress?.('核对本地文件 ' + processed + ' / ' + candidates.length)
+    if (++processed % 16 === 0 || processed === candidates.length) progress?.(t('checkLocal', { done: processed, total: candidates.length }))
   })
   const ready = candidates.filter(row => !row.reason)
   const books = ready.length ? await readNotebooks(signal).catch(() => undefined) : undefined
   const excluded = [...books?.values() ?? []].filter(book => book.encrypted).map(book => book.name || book.id)
   if (ready.length) {
-    progress?.('检查原路径和目标路径的引用…')
+    progress?.(t('checkBoth'))
     try {
-      if (!books) throw new Error('无法读取笔记本列表')
+      if (!books) throw new Error(t('notebooks'))
       const checked = await lookup(ready, books, signal)
       for (const row of ready) {
         const source = checked.get(row.path)!
         const target = checked.get(row.target)!
         Object.assign(row, source)
-        if (!row.reason) row.reason = target.reason || (target.count !== 0 ? '目标路径已有引用' : undefined)
+        if (!row.reason) row.reason = target.reason || (target.count !== 0 ? t('targetReferences') : undefined)
       }
     } catch (error) {
       for (const row of ready) row.reason = explain(error)
@@ -133,7 +134,7 @@ async function relink(rows: Eligible[], dryRun: boolean, books: Books, signal: A
   const data = result.data
   if (typeof data?.historyPath === 'string' && data.historyPath) history(data.historyPath)
   if (!response.ok || result.code !== 0 || data?.dryRun !== dryRun || data.items?.length !== rows.length) {
-    throw new Error('无法确认引用改写结果')
+    throw new MigrationError('invalid', t('invalid'))
   }
   return evidence(rows.map(row => row.path), data, books, new Map(rows.map((row, i) => [row.path, mappings[i].newPath])))
 }
@@ -149,7 +150,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   const folderLimit = cleanup ? files.reduce((sum, row) => sum + row.path.split('/').length - 2, 0) : 0
   const recordLimit = 4 + 2 * (Math.ceil(files.length / groupSize) + folderLimit)
   const results = new Map(files.map(row => [row.path, {
-    path: row.path, status: 'stopped', reason: '尚未执行', checks: {},
+    path: row.path, status: 'stopped', reason: t('notStarted'), checks: {},
   } as Outcome]))
   report.rows = [...results.values()]
   const copies = new Map<string, Identity>()
@@ -168,23 +169,16 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   const snapshot: Snapshot = { events: [], warnings: [] }
   const batch = { workspace: dir, id: backup.slice(runRoot.length) }
   let plan: object | undefined
-  type Result = keyof typeof verdicts
-  function mark(row: Eligible, operation: Operation, result: Result = 'pending') {
+  function mark(row: Eligible, operation: Operation, result: Verdict = 'pending') {
     results.get(row.path)!.checks[operation] = { time: Date.now(), result }
   }
-  function diagnostic(error: unknown): Result {
-    if (explain(error).startsWith('文件在检查后已变化 ')) return 'changed'
-    switch (explain(error)) {
-      case '副本与原件内容不符': return 'mismatch'
-      case '副本与原件大小不符': return 'size'
-      case '无法确认引用改写结果': return 'invalid'
-      default: return 'failed'
-    }
+  function diagnostic(error: unknown): Verdict {
+    return error instanceof MigrationError ? error.code : 'failed'
   }
   let step = 0
   let recorded: number | undefined
   async function requireManifest(files: ReturnType<typeof inspectFiles>) {
-    if ((await files.inspect(manifest, 'file'))?.updated !== recorded) throw new Error('恢复清单已变化')
+    if ((await files.inspect(manifest, 'file'))?.updated !== recorded) throw new Error(t('manifestChanged'))
   }
   async function checkpoint(phase: string, details: object, stop = signal) {
     const before = await pass(stop)
@@ -201,7 +195,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       // A stop can arrive between a successful write and the confirming read.
       // Preserve the intended sequence without claiming the event was persisted.
       snapshot.events.push({ file })
-      snapshot.warnings.push('未能确认进度记录 `' + file + '` 的写入结果，请检查该文件。')
+      snapshot.warnings.push(t('progressWrite', { file }))
       throw error
     }
   }
@@ -213,7 +207,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   }
   async function notebooks() {
     const books = await readNotebooks(signal)
-    if (bookScope(books) !== review.coverage) throw new Error('笔记本范围已变化，请重新预览')
+    if (bookScope(books) !== review.coverage) throw new Error(t('scopeChanged'))
     return books
   }
   async function recheck(rows: Eligible[], applied: boolean) {
@@ -227,7 +221,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       const matches = before.locations === row.locations && after.count === 0
       mark(row, op, matches ? 'ok' : 'incomplete')
       if (!matches) {
-        fail(row, before.reason || after.reason || (applied ? '改写后引用位置不符，请核对两处路径' : '引用已变化，请重新预览'))
+        fail(row, before.reason || after.reason || (applied ? t('locations') : t('referencesChanged')))
       }
     }
     return rows.filter(pending)
@@ -239,7 +233,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     await perFile(group, async row => {
       unchanged(row, await before.asset(row.path))
       const copy = await before.asset(row.target)
-      if (row.size !== copy.size) throw new Error('副本与原件大小不符')
+      if (row.size !== copy.size) throw new MigrationError('size', t('size'))
       copies.set(row.path, copy)
     }, signal, 'metadata')
   }
@@ -275,7 +269,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       checks: rows.map(row => ({ path: row.path, checks: results.get(row.path)!.checks })) })
     await guard(dir, signal)
     signal.throwIfAborted()
-    if (!dry) for (const row of rows) results.get(row.path)!.reason = '改写可能已发生，请核对两处路径'
+    if (!dry) for (const row of rows) results.get(row.path)!.reason = t('possibleRewrite')
     const op = dry ? 'preflight' : 'relink'
     rows.forEach(row => mark(row, op))
     const checked = await relink(rows, dry, books, signal, path => { report.historyPath = path }).catch(error => {
@@ -285,7 +279,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     for (const row of rows) {
       const item = checked.get(row.path)
       mark(row, op, item?.locations === row.locations ? 'ok' : 'incomplete')
-      if (item?.locations !== row.locations) fail(row, item?.reason || '改写返回的引用位置不符')
+      if (item?.locations !== row.locations) fail(row, item?.reason || t('rewriteMismatch'))
     }
     if (!dry) await checkpoint('relink-response', { rows: report.rows }, lifetime)
     return rows.filter(pending)
@@ -296,12 +290,12 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   async function groups(rows: Eligible[], label: string, run: (group: Eligible[]) => Promise<void>) {
     for (let i = 0; i < rows.length; i += groupSize) {
       const group = rows.slice(i, i + groupSize)
-      progress?.(label + ' · 已处理 ' + i + ' / ' + rows.length + ' · 本组 ' + group.length + ' 项')
+      progress?.(t('group', { label, done: i, total: rows.length, count: group.length }))
       signal.throwIfAborted()
       await run(group)
       signal.throwIfAborted()
     }
-    if (rows.length) progress?.(label + ' · 已处理 ' + rows.length + ' / ' + rows.length)
+    if (rows.length) progress?.(t('processed', { label, done: rows.length, total: rows.length }))
   }
 
   // Catch inside each task so one rejection cannot release the migration
@@ -338,13 +332,13 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         if (publish) {
           report.touched.add(row.path)
           report.touched.add(row.target)
-          result.reason = '副本可能已写入目标'
+          result.reason = t('possibleCopy')
           await post('/api/file/renameFile', { path: stage(row), newPath: destination(row) }, submitted)
-          result.reason = '已放置副本，尚未改写'
+          result.reason = t('placed')
         } else {
-          result.reason = '暂存结果待核实'
+          result.reason = t('staging')
           await post('/api/file/workspaceCopyFiles', { srcs: [original(row)], destDir: backup + '/stage' }, submitted)
-          result.reason = '已暂存，尚未放置副本'
+          result.reason = t('staged')
         }
       }, signal, publish ? 'place' : 'stage')
       signal.throwIfAborted()
@@ -363,7 +357,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         if (signal.aborted) return
         attempted.push(row)
         mark(row, 'move')
-        result.reason = '移动结果未知，请核对原路径与备份'
+        result.reason = t('moveUnknown')
         await post('/api/file/renameFile', { path: original(row), newPath: saved(row) }, submitted)
         mark(row, 'move', 'ok')
       }, lifetime)
@@ -375,7 +369,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         unchanged(copies.get(row.path)!, await after.asset(row.target))
         if (pending(row)) {
           result.status = 'done'
-          result.reason = '已迁移并备份'
+          result.reason = t('done')
         }
       }, lifetime, 'backup')
     } finally {
@@ -409,7 +403,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     const empty = await after.empty(backup)
     // Without an acknowledgement, a populated destination could belong to
     // another writer. Never move it back on the strength of its path alone.
-    if (!acknowledged) throw new Error('未收到目录移动确认')
+    if (!acknowledged) throw new Error(t('moveAck'))
     if (!empty) {
       const restore = await pass(lifetime)
       await requireManifest(restore)
@@ -423,9 +417,9 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       await guard(dir, lifetime)
       const fresh = await pass(lifetime)
       await fresh.inspect(backup, 'absent')
-      if (await fresh.empty(source) || !restored) throw new Error('无法确认目录恢复结果')
+      if (await fresh.empty(source) || !restored) throw new Error(t('restoreUnknown'))
       folder.status = 'restored'
-      throw new Error('移动时发现新增内容，目录已恢复到原处')
+      throw new Error(t('restored'))
     }
     folder.status = 'moved'
   }
@@ -442,7 +436,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         const index = start + group.length + 1
         group.push({ source, backup: backup + '/empty-folders/' + String(index).padStart(8, '0'), status: 'unknown' })
       }
-      progress?.('清理空目录 · 已处理 ' + start + ' / ' + paths.length + ' · 本组 ' + group.length + ' 项')
+      progress?.(t('group', { label: t('cleanup'), done: start, total: paths.length, count: group.length }))
       result.folders.push(...group)
       const before = await pass(signal)
       await Promise.all(group.map(async folder => {
@@ -461,7 +455,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
             try {
               await moveFolder(folder)
             } catch (error) {
-              folder.warning = lifetime.aborted ? '目录移动结果待核实' : explain(error)
+              folder.warning = lifetime.aborted ? t('folderMove') : explain(error)
             }
           }))
         } catch (error) {
@@ -469,14 +463,14 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         }
       }
       const warnings = group.filter(folder => folder.warning)
-      if (warnings.length) result.warning = warnings.length + ' 个目录需要核对'
+      if (warnings.length) result.warning = t('verifyFolders', { count: warnings.length })
       if (!lifetime.aborted && (planned.length || warnings.length)) {
         try {
           await checkpoint('folder-result', group.length === 1
             ? { folder: group[0], warning: group[0].warning } : { folders: group }, lifetime)
         } catch {
-          result.warning = [result.warning, '未能确认目录处理记录'].filter(Boolean).join(' · ')
-          for (const folder of group) folder.warning ??= '未能确认目录处理记录'
+          result.warning = [result.warning, t('folderRecord')].filter(Boolean).join(' · ')
+          for (const folder of group) folder.warning ??= t('folderRecord')
         }
       }
       if (result.warning) break
@@ -485,7 +479,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
     signal.throwIfAborted()
   }
   try {
-    progress?.('复核工作空间、文件和引用…')
+    progress?.(t('recheck'))
     const conflicts = collisions(review.rows)
     const scope = review.scope
     if (!/^\/asset-hub-backups\/[0-9a-f]{32}$/.test(backup) || files.length !== selected.size
@@ -493,7 +487,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
         const inScope = scope === 'recursive' || (scope === 'root' ? path.split('/').length === 2 : scope.path === path)
         return !inScope || propose(path).target !== target || path === target || conflicts.has(pathKey(target))
       })) {
-      throw new Error('预览数据无效')
+      throw new Error(t('invalidPreview'))
     }
     await guard(dir, signal)
     local = await desktopReads(signal, dir, backup)
@@ -520,46 +514,46 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       cleanup, read: local ? 'local' : 'api',
     } }
     recorded = await record(dir, manifest, plan, signal, pass)
-    await groups(rows, '放置副本', place)
-    progress?.('记录副本放置结果…')
+    await groups(rows, t('place'), place)
+    progress?.(t('recordPlacement'))
     await checkpoint('copies', { rows: report.rows })
-    await groups(rows.filter(pending), '核对副本路径和元数据', inspectCopies)
+    await groups(rows.filter(pending), t('inspect'), inspectCopies)
     rows = rows.filter(pending)
     if (rows.length) {
-      progress?.('预检引用改写…')
+      progress?.(t('preflight'))
       rows = await rewrite(rows, true)
     }
     if (rows.length) {
-      progress?.('复核改写前的引用位置…')
+      progress?.(t('reviewReferences'))
       rows = await recheck(rows, false)
-      await groups(rows, '改写前比对文件内容', checkCopies)
+      await groups(rows, t('compare'), checkCopies)
       rows = rows.filter(pending)
     }
     if (rows.length) {
-      progress?.('正在改写引用，请勿编辑或同步…')
+      progress?.(t('rewrite'))
       rows = await rewrite(rows, false)
-      progress?.('重新检查原路径和目标路径…')
+      progress?.(t('reviewPaths'))
       rows = await recheck(rows, true)
     }
-    await groups(rows, '比对文件内容并备份原件', backUp)
+    await groups(rows, t('backup'), backUp)
     if (folderLimit) await cleanFolders()
   } catch (error) {
-    report.issue = signal.aborted ? '已停止，已提交的操作不会撤销' : explain(error)
+    report.issue = signal.aborted ? t('stopped') : explain(error)
     if (!signal.aborted) for (const row of files.filter(pending)) fail(row, results.get(row.path)!.reason + ' · ' + report.issue)
   }
   if (plan && recorded != null && !lifetime.aborted) {
     try {
-      progress?.('保存迁移结果…')
+      progress?.(t('save'))
       await checkpoint('end', { rows: report.rows, issue: report.issue, cleanup: report.cleanup, stopRequested: stop.aborted }, lifetime)
     } catch {
-      report.publication = { available: false, warning: '未确认结束记录，未生成报告。' }
-      report.issue = [report.issue, '未能确认最终记录，请检查恢复清单和文件'].filter(Boolean).join(' · ')
+      report.publication = { available: false, warning: t('noEnd') }
+      report.issue = [report.issue, t('checkManifest')].filter(Boolean).join(' · ')
       return report
     }
     try {
       report.publication = await automaticReport(batch, plan, snapshot, lifetime)
     } catch {
-      report.publication = { available: false, warning: '未能生成迁移报告。' }
+      report.publication = { available: false, warning: t('reportFailed') }
     }
   }
   return report

@@ -1,3 +1,4 @@
+import { t } from './migrationDialogMessages'
 import type { Setting as HostSetting } from 'siyuan'
 import { checking } from './observations'
 import type { UsageService } from './usage'
@@ -18,30 +19,34 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
   const recursive = document.createElement('input')
   recursive.type = 'checkbox'
   recursive.className = 'b3-switch'
-  recursive.setAttribute('aria-label', '包含子文件夹')
+  recursive.setAttribute('aria-label', t('include'))
   const preview = document.createElement('button')
   preview.type = 'button'
   preview.className = 'b3-button'
   preview.style.maxWidth = '100px'
-  preview.textContent = '迁移全部'
+  preview.textContent = t('all')
   const history = document.createElement('button')
   history.type = 'button'
   history.className = 'b3-button b3-button--outline'
-  history.textContent = '迁移历史'
+  history.style.maxWidth = '150px'
+  history.textContent = t('history')
+  // The host breaks English words mid-letter in setting descriptions.
+  const description = (key: 'settingsDescription' | 'includeDescription' | 'bulkDescription' | 'recordsDescription') =>
+    '<span style="word-break:normal">' + t(key) + '</span>'
   const setting = new Setting({ width: '520px', height: 'auto', destroyCallback: () => { recursive.checked = false } })
   setting.addItem({
-    title: '按月迁移旧附件', description: '按文件名末尾的思源 ID 归档到 <code>assets/年/月/</code>，保留文件名。',
+    title: t('settings'), description: description('settingsDescription'),
   })
   setting.addItem({
-    title: '包含子文件夹', description: '默认只查根目录。开启后也查手动分类和按日归档的目录。',
+    title: t('include'), description: description('includeDescription'),
     actionElement: recursive,
   })
   setting.addItem({
-    title: '批量迁移', description: '不受列表筛选影响。预览后再确认迁移。',
+    title: t('bulk'), description: description('bulkDescription'),
     actionElement: preview,
   })
   setting.addItem({
-    title: '迁移记录', description: '查看本地备份和执行报告。', actionElement: history,
+    title: t('records'), description: description('recordsDescription'), actionElement: history,
   })
   preview.onclick = () => launch(false)
   history.onclick = () => launch(true)
@@ -55,11 +60,11 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
       setting.close()
       closeMarketplaceParent()
       const state = usage.getSnapshot()
-      if (checking(state) || state.migration) showMessage('请先完成当前资源检查或关闭已有迁移窗口')
+      if (checking(state) || state.migration) showMessage(t('busy'))
       else if (records) void usage.migrationHistory()
       else void usage.previewMigration(scope)
     } catch {
-      if (alive()) showMessage('无法打开资源管理页签，请稍后重试')
+      if (alive()) showMessage(t('tabError'))
     } finally {
       history.disabled = preview.disabled = false
     }

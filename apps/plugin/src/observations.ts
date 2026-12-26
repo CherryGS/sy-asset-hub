@@ -1,9 +1,7 @@
+import { t } from './usageMessages'
 import { describe, type Asset, type BlockLocation, type Database, type Group } from './assets'
 import type { Availability, Observation, UsageSnapshot } from './usage'
 import { date } from './format'
-
-export const scopeNames = { current: '当前文件', selected: '已选文件', all: '全部资源',
-  quick: '快速检查缺失', full: '完整检查缺失', combined: '引用与缺失', duplicates: '检查重复文件' }
 
 // Membership follows the last applied check. Actions always use current
 // evidence, including the interval before a retired row leaves the list.
@@ -27,18 +25,18 @@ export function checking(state: UsageSnapshot) {
 export function systemFileNotice(file: Pick<Asset, 'path' | 'unavailable'>) {
   if (file.unavailable) return
   if (file.path === 'assets/ocr-texts.json') {
-    return '思源用此文件保存图片的 OCR 识别结果。即使引用数为 0，也建议保留。'
+    return t('ocr')
   }
   if (file.path === 'assets/android-notification-texts.txt') {
-    return '思源用此文件设置 Android 保活通知。删除文件会关闭该通知，建议保留。'
+    return t('android')
   }
 }
 
 export function checkDescription(result?: Observation) {
-  if (!result) return '尚未完整查询'
+  if (!result) return t('unchecked')
   const count = displayCount(result)
-  const text = count === '—' ? '尚无已确认引用' : count + ' 处引用'
-  return [result.historical ? '历史记录' : '查询结果', date(result.time), result.complete ? '已查全' : '未查全', text].join(' · ')
+  const text = count === '—' ? t('noneConfirmed') : t('referenceCount', { count })
+  return [result.historical ? t('history') : t('results'), date(result.time), result.complete ? t('complete') : t('incomplete'), text].join(' · ')
 }
 
 export function summaryLabel(state: UsageSnapshot) {
@@ -49,16 +47,16 @@ export function summaryLabel(state: UsageSnapshot) {
     return result?.complete && !result.historical
   })
   const report = state.discovery
-  const coverage = state.status === 'canceled' ? '已取消' : report
-    ? '缺失 ' + report.missing + (report.unresolved.length || state.issues.length ? ' · 有未确定项' : '')
-    : complete ? '已查全' : '未查全'
-  return [state.scope && scopeNames[state.scope], coverage, state.time && date(state.time), state.memoryOnly && '仅本次'].filter(Boolean).join(' · ')
+  const coverage = state.status === 'canceled' ? t('canceled') : report
+    ? t('missing', { count: report.missing }) + (report.unresolved.length || state.issues.length ? ' · ' + t('uncertain') : '')
+    : complete ? t('complete') : t('incomplete')
+  return [state.scope && t(state.scope), coverage, state.time && date(state.time), state.memoryOnly && t('temporary')].filter(Boolean).join(' · ')
 }
 
 export function duplicateLabel(report: NonNullable<UsageSnapshot['duplicates']>) {
-  const status = report.canceled ? '已取消' : report.gaps.length ? '未查全' : '已查全'
+  const status = report.canceled ? t('canceled') : report.gaps.length ? t('incomplete') : t('complete')
   const count = report.groups.reduce((n, group) => n + group.length, 0)
-  return '重复 ' + report.groups.length + ' 组 · ' + count + ' 个文件 · ' + status + ' · ' + date(report.time)
+  return t('groups', { groups: report.groups.length, count }) + ' · ' + status + ' · ' + date(report.time)
 }
 
 export function knownCount(result?: Observation) {

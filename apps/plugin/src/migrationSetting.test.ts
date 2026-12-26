@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { setLocale } from './i18n'
 import { migrationSetting } from './migrationSetting'
 import { UsageService } from './usage'
 
@@ -9,7 +10,26 @@ class Setting {
   open() {}
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setLocale('zh-CN')
+  vi.unstubAllGlobals()
+})
+
+it('uses the active language for migration settings and accessibility labels', () => {
+  const checkbox = { setAttribute: vi.fn() }
+  const preview = { style: {} }
+  const history = { style: {} }
+  const elements = [checkbox, preview, history]
+  vi.stubGlobal('document', { createElement: () => elements.shift() })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  const usage = new UsageService()
+  setLocale('en')
+  migrationSetting(usage, async () => true, () => true, Setting, vi.fn())
+  expect(checkbox.setAttribute).toHaveBeenCalledWith('aria-label', 'Include subfolders')
+  expect(preview).toMatchObject({ textContent: 'Migrate all' })
+  expect(history).toMatchObject({ textContent: 'Migration history' })
+  usage.dispose()
+})
 
 it('resets recursion, leaves unrelated dialogs alone, and ignores unavailable or unloaded tabs', async () => {
   function dialog(settings: boolean, visible: boolean) {

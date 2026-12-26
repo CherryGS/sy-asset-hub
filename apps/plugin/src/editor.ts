@@ -4,6 +4,7 @@ import { managedFiles, reference } from './managedFile'
 import { editorScope } from './importScope'
 import { checking } from './observations'
 import type { UsageService } from './usage'
+import { t } from './hostMessages'
 
 type Action = 'locate' | 'properties' | 'check'
 export type Reveal = { action: Action; file: FileInfo; signal: AbortSignal }
@@ -13,7 +14,7 @@ export function checkRequested(request: Reveal, usage: UsageService, inventory: 
   notify: (text: string) => void) {
   if (request.action !== 'check' || request.signal.aborted) return
   if (checking(usage.getSnapshot())) notify(usage.getSnapshot().scope === 'duplicates'
-    ? '正在检查重复文件，请在结束后重试' : '已有引用查询正在进行，请在结束后重试')
+    ? t('checkingDuplicates') : t('checkingReferences'))
   else void usage.start('current', [request.file.path], partial, [...inventory])
 }
 
@@ -37,12 +38,12 @@ export function editorMenus(bus: EventBus, open: (request: Reveal) => Promise<bo
         const [file] = await managedFiles([target], signal, target.box ? notebook : undefined)
         if (file && !signal.aborted && await open({ action, file, signal })) return
       } catch { /* Fail closed on unavailable notebook or directory evidence. */ }
-      if (!signal.aborted) notify('无法定位此资源，请确认文件位于工作空间的全局资源目录')
+      if (!signal.aborted) notify(t('cannotLocate'))
     }
-    menu.addItem({ label: '资源中心', icon, submenu: [
-      { label: '定位文件', click: () => invoke('locate') },
-      { label: '属性', click: () => invoke('properties') },
-      { label: '查询此文件的引用', click: () => invoke('check') },
+    menu.addItem({ label: t('name'), icon, submenu: [
+      { label: t('locate'), click: () => invoke('locate') },
+      { label: t('properties'), click: () => invoke('properties') },
+      { label: t('checkFile'), click: () => invoke('check') },
     ] })
   }
   function image({ detail }: CustomEvent<Menu>) {

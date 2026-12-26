@@ -1,3 +1,4 @@
+import { t } from './usageMessages'
 import { candidates } from './candidates'
 import { safeSegment, type BlockLocation } from './assets'
 import { post } from './workspace'
@@ -71,14 +72,14 @@ export function discovery(signal: AbortSignal, issues: string[]) {
         for (const entry of entries) {
           const name = entry?.name
           if (typeof name !== 'string' || !safeSegment(name) || entry.isSymlink !== false) {
-            issues.push('目录含链接或无效条目 ' + path)
+            issues.push(t('invalidEntry', { path }))
             continue
           }
           if (!database && entry.isDir && validId.test(name)) folders.push(path + '/' + name)
           const suffix = database ? '.json' : '.sy'
           if (!name.endsWith(suffix)) continue
           if (entry.isDir !== false || !validId.test(name.slice(0, -suffix.length))) {
-            issues.push('跳过无效文件 ' + path + '/' + name)
+            issues.push(t('invalidFile', { path: path + '/' + name }))
           } else files.push(name)
         }
         await bounded(files, signal, async name => {
@@ -99,12 +100,12 @@ export function discovery(signal: AbortSignal, issues: string[]) {
             }
           } catch {
             signal.throwIfAborted()
-            issues.push('无法读取或解析 ' + file)
+            issues.push(t('parseFailed', { file }))
           }
         })
       } catch {
         signal.throwIfAborted()
-        issues.push('无法读取目录 ' + path)
+        issues.push(t('directoryFailed', { path }))
       }
     }
   }
@@ -116,22 +117,22 @@ export function discovery(signal: AbortSignal, issues: string[]) {
       const native = await post('/api/asset/getMissingAssets', {}, signal)
       if (!Array.isArray(native)) throw new Error()
       for (const row of native) {
-        if (typeof row?.item !== 'string' || !row.item.startsWith('assets/')) issues.push('部分缺失线索格式异常')
+        if (typeof row?.item !== 'string' || !row.item.startsWith('assets/')) issues.push(t('invalidHints'))
         else found.add(row.item)
       }
     } catch {
       signal.throwIfAborted()
-      issues.push('打开的笔记本缺失线索读取不完整')
+      issues.push(t('hintsFailed'))
     }
     if (!books) {
       reliable = false
-      issues.push('无法确认笔记本范围')
+      issues.push(t('unknownScope'))
     }
     try {
       await folder('/data', 'assets')
     } catch {
       reliable = false
-      issues.push('无法确认全局资源目录')
+      issues.push(t('unknownAssets'))
     }
     for (const book of books?.values() ?? []) {
       signal.throwIfAborted()
@@ -144,7 +145,7 @@ export function discovery(signal: AbortSignal, issues: string[]) {
       } catch {
         signal.throwIfAborted()
         reliable = false
-        issues.push('无法确认笔记本目录 ' + book.name)
+        issues.push(t('unknownFolder', { name: book.name }))
       }
     }
     if (full) {
@@ -153,10 +154,10 @@ export function discovery(signal: AbortSignal, issues: string[]) {
         if (await child(storage, 'av')) await scan(await folder(storage, 'av'), true)
       } catch {
         signal.throwIfAborted()
-        issues.push('无法确认数据库目录')
+        issues.push(t('unknownDatabaseFolder'))
       }
     }
-    if (found.invalid) issues.push('部分路径含私有参数、编码歧义或不支持的格式')
+    if (found.invalid) issues.push(t('invalidPaths'))
     return found.paths
   }
 

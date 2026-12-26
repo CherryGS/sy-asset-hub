@@ -1,3 +1,4 @@
+import { t } from './usageMessages'
 import { desktopReads } from './desktopReads'
 import { bounded } from './discovery'
 import { partition, type Candidate, type DuplicateReport } from './duplicates'
@@ -20,16 +21,16 @@ export async function checkDuplicates(signal: AbortSignal, progress: (phase: 'in
     const buckets = new Map<number, Candidate[]>()
     await bounded(files, signal, async file => {
       if (/[?#%]/.test(file.path)) {
-        gaps.push('路径有歧义 · ' + file.path)
+        gaps.push(t('ambiguous', { path: file.path }))
         return
       }
       const info = await stat(file).catch(() => undefined)
       signal.throwIfAborted()
-      if (!info || info.size == null) gaps.push('无法读取文件大小 · ' + file.path)
-      else if (!info.local) gaps.push('本地内容不可用 · ' + file.path)
-      else if (info.statUpdated == null || !Number.isSafeInteger(info.statUpdated)) gaps.push('无法核实修改时间 · ' + file.path)
+      if (!info || info.size == null) gaps.push(t('sizeFailed', { path: file.path }))
+      else if (!info.local) gaps.push(t('unavailable', { path: file.path }))
+      else if (info.statUpdated == null || !Number.isSafeInteger(info.statUpdated)) gaps.push(t('modifiedFailed', { path: file.path }))
       else if (file.updated != null && Math.floor(info.statUpdated / 1000) !== file.updated / 1000) {
-        gaps.push('文件已变化 · ' + file.path)
+        gaps.push(t('changed', { path: file.path }))
       } else {
         const bucket = buckets.get(info.size) ?? []
         bucket.push({ ...info, size: info.size, statUpdated: info.statUpdated })
@@ -48,7 +49,7 @@ export async function checkDuplicates(signal: AbortSignal, progress: (phase: 'in
     if (!signal.aborted) {
       report.groups = []
       files = []
-      gaps.push('无法完整读取资源目录或完成比较')
+      gaps.push(t('comparisonFailed'))
     }
   }
   report.time = Date.now()

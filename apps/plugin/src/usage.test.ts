@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UsageService } from './usage'
 import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
+import { setLocale } from './i18n'
+import { checkDescription } from './observations'
 
 const path = 'assets/子目录/a b.png'
 const encoded = 'assets/%E5%AD%90%E7%9B%AE%E5%BD%95/a%20b.png'
@@ -22,6 +24,19 @@ function check(references: unknown[], extra = {}) {
 }
 
 describe('saved usage evidence', () => {
+  it('localizes new diagnostics and preserves cached issues, status IDs and names', ({ onTestFinished }) => {
+    const saved = check([link, null])
+    const raw = JSON.stringify([{ ...saved, finding: { status: '未确定', time: 1 } }])
+    setLocale('en')
+    onTestFinished(() => setLocale('zh-CN'))
+    const restored = restoreObservations(raw).get(path)!
+    expect(restored).toMatchObject({ ...saved, historical: true, finding: { status: '未确定', time: 1 } })
+    expect(checkDescription(restored)).toContain('Incomplete · References: ≥1')
+    expect(checkDescription(check([null]))).toContain('No confirmed references yet')
+    expect(checkDescription(check([]))).toContain('Complete · References: 0')
+    expect(check([link, null])).toEqual({ ...saved, issues: ['Could not verify the type or target of some references.'] })
+  })
+
   it('counts occurrences, accepts ordinary closed notebooks and excludes encrypted sources and metadata', () => {
     expect(requestPath(path)).toBe(encoded)
     const observation = check([

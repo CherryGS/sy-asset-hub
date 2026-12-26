@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { t } from './migrationMessages'
 import type { BigIntStats } from 'node:fs'
 import type { DirectoryEntry } from 'siyuan'
 import { safeSegment } from './assets'
@@ -13,18 +14,18 @@ function component(name: string) {
 
 export function rootPath(value: string) {
   const path = value.replaceAll('/', '\\').replace(/\\$/, '')
-  if (!/^[a-z]:\\/i.test(path) || !path.slice(3).split('\\').every(component)) throw new Error('工作空间路径无效')
+  if (!/^[a-z]:\\/i.test(path) || !path.slice(3).split('\\').every(component)) throw new Error(t('workspacePath'))
   return path
 }
 
 function metadata(stat: BigIntStats) {
   const size = Number(stat.size)
-  if (!Number.isSafeInteger(size) || size < 0) throw new Error('文件大小无效')
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error(t('invalidSize'))
   return { size, created: Number(stat.birthtimeMs), updated: Number(stat.mtimeMs), downloaded: true }
 }
 
 function same(a: BigIntStats, b: BigIntStats) {
-  if (!a.ino || a.ino !== b.ino || a.dev !== b.dev) throw new Error('文件或目录已变化')
+  if (!a.ino || a.ino !== b.ino || a.dev !== b.dev) throw new Error(t('entryChanged'))
 }
 
 // Walk from the drive down so even the workspace itself cannot hide a
@@ -38,13 +39,13 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
     for (const name of path.slice(3).split('\\')) {
       current += '\\' + name
       const info = await fs.lstat(current, { bigint: true })
-      if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('无法确认安全目录')
+      if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(t('unsafeFolder'))
       const pinned = roots.get(current)
       if (pinned) same(pinned, info)
       else if (current === root || current === root + '\\data') roots.set(current, info)
       check()
     }
-    if (await fs.realpath(path) !== path) throw new Error('目录指向不符')
+    if (await fs.realpath(path) !== path) throw new Error(t('folderTarget'))
     check()
   }
   await folder(root)
@@ -54,11 +55,11 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
   async function directory(path: string) {
     const allowed = path === '/' || path === '/data' || path === '/data/assets' || path.startsWith('/data/assets/')
       || (backup && (path === '/asset-hub-backups' || path === backup || path.startsWith(backup + '/')))
-    if (!allowed || (path !== '/' && !path.slice(1).split('/').every(component))) throw new Error('目录路径无效')
+    if (!allowed || (path !== '/' && !path.slice(1).split('/').every(component))) throw new Error(t('folderPath'))
     const parent = path === '/' ? root : root + path.replaceAll('/', '\\')
     await folder(parent)
     const names = await fs.readdir(parent)
-    if (!Array.isArray(names)) throw new Error('目录数据异常')
+    if (!Array.isArray(names)) throw new Error(t('folderData'))
     const entries: Entry[] = []
     async function describe(name: string): Promise<Entry> {
       const file = parent + '\\' + name
@@ -83,14 +84,14 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
   }
 
   async function fileInfo(path: string) {
-    if (!path.startsWith('assets/') || !path.split('/').every(component)) throw new Error('资源路径无效')
+    if (!path.startsWith('assets/') || !path.split('/').every(component)) throw new Error(t('assetPath'))
     const file = data + '\\' + path.replaceAll('/', '\\')
     await folder(file.slice(0, file.lastIndexOf('\\')))
     const info = await fs.lstat(file, { bigint: true }).catch(error => {
       if (error?.code !== 'ENOENT') throw error
     })
     if (!info) return
-    if (info.isSymbolicLink() || !info.isFile() || await fs.realpath(file) !== file) throw new Error('无法确认普通文件')
+    if (info.isSymbolicLink() || !info.isFile() || await fs.realpath(file) !== file) throw new Error(t('regularFile'))
     check()
     return { file, info }
   }
@@ -102,7 +103,7 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
 
   async function open(path: string, size: number) {
     const before = await fileInfo(path)
-    if (!before || metadata(before.info).size !== size) throw new Error('资源文件已变化')
+    if (!before || metadata(before.info).size !== size) throw new Error(t('assetChanged'))
     const handle = await fs.open(before.file, 'r')
     let closing: Promise<void> | undefined
     function close() {
@@ -116,7 +117,7 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
       const opened = await handle.stat({ bigint: true })
       same(before.info, opened)
       const after = await fileInfo(path)
-      if (!after || !opened.isFile() || metadata(opened).size !== size) throw new Error('文件打开失败')
+      if (!after || !opened.isFile() || metadata(opened).size !== size) throw new Error(t('openFailed'))
       same(after.info, opened)
       let remaining = size
       return new ReadableStream<Uint8Array>({
@@ -126,10 +127,10 @@ export async function desktopFiles(fs: Files, root: string, backup: string | und
             const buffer = new Uint8Array(Math.min(65536, remaining + 1))
             const { bytesRead } = await handle.read(buffer)
             check()
-            if (bytesRead > remaining || (!bytesRead && remaining)) throw new Error('文件长度不符')
+            if (bytesRead > remaining || (!bytesRead && remaining)) throw new Error(t('fileLength'))
             if (!bytesRead) {
               const end = await handle.stat({ bigint: true })
-              if (opened.mtimeNs !== end.mtimeNs || opened.size !== end.size) throw new Error('读取时文件已变化')
+              if (opened.mtimeNs !== end.mtimeNs || opened.size !== end.size) throw new Error(t('readChanged'))
               await close()
               controller.close()
             } else {

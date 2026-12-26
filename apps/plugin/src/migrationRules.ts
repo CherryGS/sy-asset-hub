@@ -1,3 +1,4 @@
+import { t } from './migrationMessages'
 import type { AssetReferencesData } from 'siyuan'
 import { safeSegment } from './assets'
 import { systemFileNotice } from './observations'
@@ -43,15 +44,15 @@ export function safeName(name: string) {
 export function propose(path: string): MigrationRow {
   const parts = path.split('/')
   const name = parts.at(-1)!
-  if (systemFileNotice({ path }) || name.startsWith('.') || /\.sya$/i.test(name)) return { path, reason: '内部文件或标注文件' }
-  if (!requestPath(path) || !parts.every(safeName)) return { path, reason: '路径不安全或编码有歧义' }
+  if (systemFileNotice({ path }) || name.startsWith('.') || /\.sya$/i.test(name)) return { path, reason: t('internal') }
+  if (!requestPath(path) || !parts.every(safeName)) return { path, reason: t('unsafePath') }
   const match = /(?:^|-)(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-[a-z0-9]{7}(?:\.[^.]+)?$/.exec(name)
-  if (!match) return { path, reason: '没有有效的思源 ID' }
+  if (!match) return { path, reason: t('invalidId') }
   const [, year, month, day, hour, minute, second] = match.map(Number)
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const days = [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
   if (!year || !days[month] || !day || day > days[month] || hour > 23 || minute > 59 || second > 59) {
-    return { path, reason: '思源 ID 日期或时间无效' }
+    return { path, reason: t('invalidDate') }
   }
   return { path, target: 'assets/' + match.slice(1, 3).join('/') + '/' + name }
 }
@@ -68,12 +69,12 @@ export function evidence(paths: string[], data: AssetReferencesData, books: Map<
     const item = items.get(requestPath(path)!)
     const entry: Evidence = {}
     result.set(path, entry)
-    if (!observation.complete || !item) entry.reason = observation.issues.join('、') || '引用检查不完整'
-    else if (mappings && item.newPath !== mappings.get(path)) entry.reason = '改写目标不匹配'
+    if (!observation.complete || !item) entry.reason = observation.issues.join(t('separator')) || t('referenceCheck')
+    else if (mappings && item.newPath !== mappings.get(path)) entry.reason = t('targetMismatch')
     else if (item.references?.some(ref => ['ocr', 'annotation', 'annotation-file'].includes(ref.type))) {
-      entry.reason = '含 OCR 或标注数据，暂不支持迁移'
+      entry.reason = t('annotations')
     } else if (item.references?.some(ref => books.get(ref.notebook)?.encrypted)) {
-      entry.reason = '无法确认加密笔记本中的引用'
+      entry.reason = t('encrypted')
     } else {
       // Keep occurrences (including repeated links) and their qualifiers. Count
       // a database value once even when the host returns multiple embeddings.

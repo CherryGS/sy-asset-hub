@@ -1,3 +1,4 @@
+import { t } from './migrationMessages'
 import { desktopFiles, rootPath } from './desktopFiles'
 
 let lifecycle: AbortController | undefined
@@ -38,7 +39,7 @@ async function connect(signal: AbortSignal, lost: AbortController, expected?: st
       const current = environment()
       if (root === current.root && origin === current.origin) return
     } catch { /* The host can disappear during a read. */ }
-    lost.abort(new Error('工作空间已变化'))
+    lost.abort(new Error(t('workspaceChanged')))
     lost.signal.throwIfAborted()
   }
   async function negotiate() {
@@ -102,7 +103,7 @@ export async function desktopReads(signal: AbortSignal, expected?: string, backu
     } catch {
       // User stop still permits recovery checks with a separate lifetime.
       request.throwIfAborted()
-      lost.abort(new Error('无法重新确认工作空间'))
+      lost.abort(new Error(t('workspaceRecheck')))
       throw lost.signal.reason
     }
   }

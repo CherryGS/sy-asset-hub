@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { setLocale } from './i18n'
 import { batchPath, parseManifest } from './migrationEvidence'
 import { renderReport } from './migrationReport'
 
@@ -37,6 +38,27 @@ it('distinguishes a terminal failure from success with missing evidence', () => 
   const incomplete = report({ ...end, rows: [{ path, status: 'done' }] })
   expect(incomplete.complete).toBe(false)
   expect(incomplete.text).toContain('完成状态缺少')
+})
+
+it.each(['zh-CN', 'en'])('uses structured checks and folder outcomes for completeness in %s', language => {
+  setLocale(language)
+  try {
+    const folder = { source: '/data/assets/old', backup: base + '/empty-folders/00000001' }
+    const planned = { phase: 'before-folder', time: 3, ...folder }
+    const moved = { phase: 'folder-result', time: 4, folder: { ...folder, status: 'moved' } }
+    const copies = { phase: 'copies', time: 2, rows: [{ path, status: 'stopped', reason: '已放置副本，尚未改写' }] }
+    const end = { phase: 'end', time: 5, rows: [{ path, status: 'failed' }] }
+    const legacy = report(copies, planned, moved, end)
+    expect(legacy.complete).toBe(true)
+    expect(legacy.text).toContain(language === 'en' ? 'Copy placed' : '已放置副本')
+    expect(report(copies, planned, end).complete).toBe(false)
+    const checked = (result: string) => ({ path, status: 'failed', checks: { place: { time: 2, result } } })
+    const initial = { ...copies, rows: [checked('ok')] }
+    expect(report(initial, { ...end, rows: [checked('ok')] }).complete).toBe(true)
+    expect(report(initial, { ...end, rows: [checked('failed')] }).complete).toBe(false)
+  } finally {
+    setLocale('zh-CN')
+  }
 })
 
 it('preserves planned and grouped directory evidence without using raw warnings', () => {

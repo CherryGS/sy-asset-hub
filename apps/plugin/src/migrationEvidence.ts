@@ -10,20 +10,19 @@ export function batchPath({ id }: Batch) {
 export const hostRoot = (path: string) => path.replaceAll('\\', '/').replace(/\/$/, '')
 export const location = (batch: Batch) => hostRoot(batch.workspace) + batchPath(batch)
 
-export const operations = {
-  source: '原件和目标复核', staging: '暂存前路径检查', placement: '放置前路径检查',
-  identity: '改写前文件身份复核', destination: '备份前文件与路径复核',
-  initial: '首次引用复核', stage: '暂存响应', place: '副本放置响应', metadata: '副本元数据',
-  preflight: '改写预检', references: '改写前引用复核', content: '改写前内容比对',
-  relink: '改写响应', verified: '改写后引用复核', comparison: '备份前内容比对',
-  move: '备份移动响应', backup: '备份路径复核',
+export const operations = [
+  'source', 'staging', 'placement', 'identity', 'destination', 'initial', 'stage', 'place', 'metadata',
+  'preflight', 'references', 'content', 'relink', 'verified', 'comparison', 'move', 'backup',
+] as const
+export const verdicts = ['pending', 'ok', 'failed', 'mismatch', 'size', 'changed', 'invalid', 'incomplete'] as const
+export type Operation = typeof operations[number]
+export type Verdict = typeof verdicts[number]
+
+// Early copies records used this fixed token instead of a structured placement check.
+export function legacyPlacement(item: Fields) {
+  return !fields(item.checks) && item.reason === '已放置副本，尚未改写'
 }
-export const verdicts = {
-  pending: '结果未知', ok: '通过', failed: '未通过', mismatch: '内容不符',
-  size: '大小不符', changed: '文件有变化，请对照原件与副本', invalid: '响应异常', incomplete: '引用检查不完整或位置不符',
-}
-export type Operation = keyof typeof operations
-export type Checks = Partial<Record<Operation, { time: number; result: keyof typeof verdicts }>>
+export type Checks = Partial<Record<Operation, { time: number; result: Verdict }>>
 export type Checkpoint = { file: string; data?: unknown }
 export type Snapshot = { events: Checkpoint[]; warnings: string[] }
 export type Fields = Record<string, unknown>

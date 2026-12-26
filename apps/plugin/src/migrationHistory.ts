@@ -1,3 +1,4 @@
+import { t } from './migrationMessages'
 import { desktopReads } from './desktopReads'
 import { guard, inspectFiles, workspace } from './migrationFiles'
 import { backupRoot, batchID, batchPath, location, parseManifest, type Batch, type Snapshot } from './migrationEvidence'
@@ -121,23 +122,23 @@ async function listing(batch: Batch, signal: AbortSignal) {
       if (signature.length > 20000) throw new Error()
       const page = folder === 'progress' && /^\d{4}$/.test(entry.name)
       if (!page && !/^\d{8}\.json$/.test(entry.name)) {
-        warnings.add('忽略了格式不支持的进度条目。')
+        warnings.add(t('unsupportedEntry'))
         continue
       }
       try {
         await files.inspect(base + '/' + file, page ? 'folder' : 'file')
       } catch {
-        warnings.add('进度条目路径或类型异常，已跳过。')
+        warnings.add(t('invalidEntry'))
         continue
       }
       if (page) await scan(file)
       else {
         const seq = Number(entry.name.slice(0, 8))
         if (paths.has(seq)) {
-          warnings.add('有重复的进度编号，未采用冲突条目。')
+          warnings.add(t('duplicateEntry'))
           paths.set(seq, null)
         } else if (seq) paths.set(seq, file)
-        else warnings.add('进度编号无效。')
+        else warnings.add(t('invalidSequence'))
       }
     }
   }
@@ -160,7 +161,7 @@ export async function prepareRebuild(batch: Batch, signal: AbortSignal) {
       snapshot.events.push({ file, data: JSON.parse(text) })
     } catch {
       snapshot.events.push({ file })
-      snapshot.warnings.push('部分进度记录无法读取、超限或截断。')
+      snapshot.warnings.push(t('unreadableEntry'))
     }
   }
   await guard(batch.workspace, signal)
@@ -199,7 +200,7 @@ async function publishReport(batch: Batch, text: string, signal: AbortSignal, un
     await guard(batch.workspace, signal)
   }
   try {
-    if (file.size > limit) return { available: false, warning: '报告超出 16 MiB，未写入。' }
+    if (file.size > limit) return { available: false, warning: t('reportSize') }
     await unchanged()
     await check('absent')
     const form = new FormData()
@@ -220,8 +221,8 @@ async function publishReport(batch: Batch, text: string, signal: AbortSignal, un
     if (await readReport(batch, signal) !== text) throw new Error()
     return { available: true }
   } catch {
-    const warning = attempted ? '未确认报告写入。请检查报告及可能遗留的临时文件 ' + location(batch) + temp.slice(base.length)
-      : '记录可能已变化或报告路径不可用，未写入。'
+    const warning = attempted ? t('reportTemp', { path: location(batch) + temp.slice(base.length) })
+      : t('reportUnavailable')
     return { available: false, warning }
   }
 }

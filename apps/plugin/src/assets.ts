@@ -1,3 +1,5 @@
+import { t } from './browserMessages'
+
 export type FileStatus = '缺失' | '未确定'
 export type FileInfo = {
   unavailable?: FileStatus
@@ -26,7 +28,7 @@ export type Database = {
 }
 type Location = Hint | (BlockLocation & { database: string })
 
-const categories: Record<string, string[]> = {
+const categories = {
   图片: 'jpg jpeg png gif webp bmp ico svg avif tif tiff heic'.split(' '),
   视频: 'mp4 mov avi webm mkv m4v flv'.split(' '),
   音频: 'mp3 ogg m4a flac wav aac opus'.split(' '),
@@ -34,6 +36,8 @@ const categories: Record<string, string[]> = {
   压缩包: 'zip rar 7z gz tar bz2 xz'.split(' '),
   代码与文本: 'txt md json html xml yml yaml js ts py css java c cpp log'.split(' '),
 }
+
+const categoryNames = Object.keys(categories) as (keyof typeof categories)[]
 
 export function safeSegment(name: string) {
   return !!name && name !== '.' && name !== '..' && !/[\\/\0:]/.test(name)
@@ -64,7 +68,7 @@ export function describe(file: FileInfo) {
   const stem = name.slice(0, name.length - suffix.length)
   const match = /^(.+)-(\d{14}-[a-z0-9]{7})$/.exec(stem)
   const label = match?.[1].trim() ? match[1] + suffix : name
-  const category = Object.keys(categories).find(key => categories[key].includes(ext)) ?? '其他'
+  const category: keyof typeof categories | '其他' = categoryNames.find(key => categories[key].includes(ext)) ?? '其他'
   const documents = new Map<string, Location[]>()
   const databases: Database[] = []
   return { ...file, folder, name, ext, label, category, documents, databases, id: match?.[2] ?? '', detail: '' }
@@ -158,8 +162,8 @@ export function filterRanges(filters: Filters) {
   const start = from ? localMidnight(from) : -Infinity
   const end = through ? localMidnight(through, true) : Infinity
   const sizeError = min < 0 || max < 0 || (minimum && !Number.isFinite(min)) || (maximum && !Number.isFinite(max))
-    ? '请输入非负数字' : min > max ? '最小值不能大于最大值' : ''
-  const dateError = start >= end ? '开始日期不能晚于结束日期' : ''
+    ? t('nonnegative') : min > max ? t('sizeRange') : ''
+  const dateError = start >= end ? t('dateRange') : ''
   return { min, max, start, end, sizeError, dateError }
 }
 
@@ -262,6 +266,7 @@ export function groups(files: Asset[], mode: Exclude<Mode, 'duplicates'>, search
   }
   const query = search.toLowerCase()
   for (const file of files) {
+    // Keep the original sort position across locales. The browser renders this key in the host language.
     if (!file.documents.size) add('unknown', '无已知关联文档', file)
     else {
       const fileMatch = file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)

@@ -7,6 +7,8 @@ import { UsageService } from './usage'
 import { editorMenus } from './editor'
 import { managedFiles, reference } from './managedFile'
 import assetHubIcon from './assetHubIcon.svg?raw'
+import { setLocale } from './i18n'
+import { t } from './hostMessages'
 
 const tabType = 'asset-hub'
 const pluginIcon = 'iconSyAssetHub'
@@ -20,9 +22,12 @@ export default class AssetHubPlugin extends Plugin {
   private stopImports?: () => void
 
   onload() {
+    const config = window.siyuan.config
+    setLocale(config?.lang || config?.appearance?.lang)
     this.addIcons(assetHubIcon)
     this.stopDesktopReads = enableDesktopReads(getFrontend)
-    const { tabs, displayName, app, arrivals } = this
+    const { tabs, app, arrivals } = this
+    const displayName = t('name')
     // SiYuan restores missing custom data as {} and compares it when reusing tabs.
     const open = () => openTab({
       app, custom: { id: this.name + tabType, icon: pluginIcon, title: displayName, data: {} },
@@ -53,6 +58,8 @@ export default class AssetHubPlugin extends Plugin {
     this.addTab({
       type: tabType,
       init() {
+        // A restored tab may retain the title from the previous host language.
+        if (this.tab.title !== displayName) this.tab.updateTitle(displayName)
         tabs.get(this.element)?.unmount()
         tabs.set(this.element, mountTab(this.element, displayName, app, usage))
       },
@@ -65,13 +72,13 @@ export default class AssetHubPlugin extends Plugin {
 
     this.addCommand({
       langKey: 'cancelAssetUsage',
-      langText: '取消资源引用查询或缺失、重复检查',
+      langText: t('cancelCheck'),
       callback: () => {
         if (usage.getSnapshot().status === 'running') {
           usage.cancel()
-          showMessage('正在取消资源检查…')
+          showMessage(t('canceling'))
         } else {
-          showMessage('当前没有可取消的资源检查')
+          showMessage(t('nothingToCancel'))
         }
       },
     })

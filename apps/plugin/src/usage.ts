@@ -1,3 +1,4 @@
+import { t } from './usageMessages'
 import { bounded, discovery, negativeStat } from './discovery'
 import type { BlockLocation, FileInfo, FileStatus } from './assets'
 import { inventory, readOrder, readNotebooks } from './workspace'
@@ -231,7 +232,7 @@ export class UsageService {
           partial = true
         }
         signal.throwIfAborted()
-        if (partial) issues.push('资源列表不完整，未列出的路径无法确认缺失')
+        if (partial) issues.push(t('partial'))
         if (scope === 'all' || scope === 'combined') targets = [...present]
         this.update({ paths: targets, issues: [...issues], progress: { phase: 'notebooks', started, count: targets.length } })
       }
@@ -265,7 +266,7 @@ export class UsageService {
           report.candidates = [...union].filter(path => !present.has(path)).length
         }
         targets = [...union]
-        if (!targets.length && !report) issues.push('未找到可查询的资源文件')
+        if (!targets.length && !report) issues.push(t('noAssets'))
       }
       const encoded = targets.map(requestPath).filter(path => !!path)
       this.update({ paths: targets, progress: { phase: 'lookup', started, count: encoded.length } })
@@ -287,7 +288,7 @@ export class UsageService {
           result.complete = false
           result.notes = []
           result.values = []
-          result.issues.push('无法排除笔记本私有资源或路径冲突')
+          result.issues.push(t('conflicts'))
         }
       }
       await bounded(absent, signal, async result => {
@@ -309,7 +310,7 @@ export class UsageService {
         if (signal.aborted || !order) return
         if (!negative) report.unresolved.push(path)
         verified.set(path, { order, finding: { status: negative ? '缺失' : '未确定', time } })
-      }).catch(() => { issues.push('部分路径尚未核实文件状态') })
+      }).catch(() => { issues.push(t('unverifiedPaths')) })
     }
     if (this.active !== controller) return
     const availability = new Map(this.snapshot.availability)
@@ -319,7 +320,7 @@ export class UsageService {
     }
     const previous = new Map(this.snapshot.previous)
     const problems = new Set(issues)
-    if (signal.aborted) problems.add('查询已取消')
+    if (signal.aborted) problems.add(t('checkCanceled'))
     let changed = false
     for (const result of results) {
       const { path } = result
@@ -375,7 +376,7 @@ export class UsageService {
     const progress = (message: string) => {
       if (!task.signal.aborted) this.update({ migration: { phase: 'preview', message, started } })
     }
-    progress(typeof scope === 'object' ? '核对文件…' : scope === 'root' ? '读取根目录…' : '读取根目录和子文件夹…')
+    progress(typeof scope === 'object' ? t('checkingFile') : scope === 'root' ? t('readingRoot') : t('readingFolders'))
     try {
       await this.restored
       task.signal.throwIfAborted()
@@ -383,7 +384,7 @@ export class UsageService {
       if (!task.signal.aborted) this.update({ migration: { phase: 'review', review } })
     } catch (error) {
       if (!task.signal.aborted) this.update({ migration: {
-        phase: 'error', message: error instanceof Error && error.message || '无法确认迁移范围',
+        phase: 'error', message: error instanceof Error && error.message || t('scopeFailed'),
       } })
     }
   }
@@ -396,7 +397,7 @@ export class UsageService {
     const progress = (message: string) => {
       if (!signal.aborted) this.update({ migration: { phase: 'running', message, started, review, stopping: false } })
     }
-    progress('准备迁移…')
+    progress(t('preparing'))
     const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal, cleanup)
     if (this.lifetime.signal.aborted) return
     if (report.touched.size) this.invalidate(report.touched)
@@ -408,14 +409,14 @@ export class UsageService {
   async migrationHistory() {
     if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
     const task = this.migrating = new AbortController()
-    this.update({ migration: { phase: 'history', history: { entries: [], skipped: 0 }, busy: '读取迁移历史…' } })
+    this.update({ migration: { phase: 'history', history: { entries: [], skipped: 0 }, busy: t('readingHistory') } })
     try {
       const records = await history(task.signal)
       const first = records.entries[0]
       const desktop = first && await canOpenBatch(first, task.signal).catch(() => false)
       if (!task.signal.aborted) this.update({ migration: { phase: 'history', history: records, desktop } })
     } catch {
-      if (!task.signal.aborted) this.update({ migration: { phase: 'error', message: '无法读取迁移历史，请检查内核和备份目录。' } })
+      if (!task.signal.aborted) this.update({ migration: { phase: 'error', message: t('historyFailed') } })
     }
   }
 
@@ -425,7 +426,7 @@ export class UsageService {
     if (action === 'back') return this.update({ migration: next })
     const rebuilding = action === 'rebuild' || action === 'confirm'
     if (rebuilding && (state.phase !== 'history' || !state.history.entries.some(row => row === batch && !row.available))) return
-    const busy = rebuilding ? '读取迁移记录…' : action === 'read' ? '读取报告…' : '打开目录…'
+    const busy = rebuilding ? t('readingRecord') : action === 'read' ? t('readingReport') : t('openingFolder')
     const task = this.migrating = new AbortController()
     const { signal } = task
     this.update({ migration: { ...next, busy } })
@@ -438,7 +439,7 @@ export class UsageService {
         signal.throwIfAborted()
         if (!draft.complete) next.confirm = { batch, publish: draft.publish }
         else {
-          this.update({ migration: { ...next, busy: '保存迁移报告…', publishing: true } })
+          this.update({ migration: { ...next, busy: t('savingReport'), publishing: true } })
           const result = await draft.publish(signal)
           next.warning = result.warning
           if (result.available) next.history = { ...next.history,
@@ -448,7 +449,7 @@ export class UsageService {
       if (!signal.aborted) this.update({ migration: next })
     } catch {
       if (!signal.aborted) this.update({ migration: { ...next, desktop: action === 'folder' ? false : next.desktop,
-        warning: action === 'folder' ? '无法打开目录，请复制路径。' : '无法读取记录或路径已变化，请重新打开迁移历史。' } })
+        warning: action === 'folder' ? t('folderFailed') : t('recordFailed') } })
     }
   }
 

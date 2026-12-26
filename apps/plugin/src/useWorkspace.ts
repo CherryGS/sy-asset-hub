@@ -1,3 +1,4 @@
+import { t } from './browserMessages'
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { UsageService } from './usage'
 import type { Inbox, Reveal } from './editor'
@@ -111,11 +112,11 @@ export function useWorkspace(inbox: Inbox, usage: UsageService) {
   // Otherwise a single arrival could temporarily undo an entire size filter.
   const assets = useMemo(() => complete || settled ? base.map(sizes.merge) : base, [base, complete, settled, sizes])
   const waiting = loading || !index || !databases
-  const message = loading ? '正在读取资源…' : listing === 'failed' ? '资源目录读取失败，请刷新重试'
-    : listing.partial ? '部分目录或文件未读取' : ''
+  const message = loading ? t('readingAssets') : listing === 'failed' ? t('assetsFailed')
+    : listing.partial ? t('partialAssets') : ''
   const indexMessage = [
-    !index ? '正在读取索引…' : index.partial ? '资源索引读取不完整' : '',
-    !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
+    !index ? t('readingIndex') : index.partial ? t('partialIndex') : '',
+    !databases ? t('readingDatabases') : databases.partial ? t('partialDatabases') : '',
   ].filter(Boolean).join(' · ')
   const partial = typeof listing === 'string' || listing.partial
   return { assets, hints: index?.items, sizes, measured, complete, settled, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, reveal, setReveal }

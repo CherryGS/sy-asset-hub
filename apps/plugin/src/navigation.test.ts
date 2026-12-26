@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { prepareLocation } from './locate'
+import { setLocale } from './i18n'
 
 const actions = vi.hoisted(() => ({
   openNotebook: vi.fn(), locateBlock: vi.fn(), readNotebooks: vi.fn(),
@@ -35,4 +36,14 @@ it('distinguishes opening and locating failures', async () => {
   expect(await go()).toContain('打开笔记本失败')
   actions.locateBlock.mockResolvedValue(false)
   expect(await go()).toContain('未能定位')
+})
+
+it('looks up navigation failures in the current language', async () => {
+  setLocale('en')
+  try {
+    actions.locateBlock.mockResolvedValue(false)
+    expect(await go()).toContain('Could not locate the reference')
+  } finally {
+    setLocale('zh-CN')
+  }
 })

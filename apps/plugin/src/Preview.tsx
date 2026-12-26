@@ -1,3 +1,4 @@
+import { filterLabel, t } from './browserMessages'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink, Minus, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react'
 import type { Asset } from './assets'
@@ -39,9 +40,9 @@ function ZoomImage({ url, size, fail }: { url: string; size: (value: string) => 
         onLoad={({ currentTarget: img }) => size(img.naturalWidth + ' × ' + img.naturalHeight)} onError={fail} />
     </div>
     <div className="preview-tools">
-      <button title="缩小" aria-label="缩小" disabled={level === 0} onClick={() => setLevel(level - 1)}><Minus /></button>
-      <button title="适应窗口" aria-label="适应窗口" onClick={() => setLevel(0)}>{level ? scale + '×' : '适应'}</button>
-      <button title="放大" aria-label="放大" disabled={level === 3} onClick={() => setLevel(level + 1)}><Plus /></button>
+      <button title={t('zoomOut')} aria-label={t('zoomOut')} disabled={level === 0} onClick={() => setLevel(level - 1)}><Minus /></button>
+      <button title={t('fitWindow')} aria-label={t('fitWindow')} onClick={() => setLevel(0)}>{level ? scale + '×' : t('fit')}</button>
+      <button title={t('zoomIn')} aria-label={t('zoomIn')} disabled={level === 3} onClick={() => setLevel(level + 1)}><Plus /></button>
     </div>
   </>
 }
@@ -80,12 +81,12 @@ function Player({ url, video, fail }: { url: string; video: boolean; fail: () =>
       onDurationChange={({ currentTarget }) => setDuration(Number.isFinite(currentTarget.duration) ? currentTarget.duration : 0)}
       onTimeUpdate={({ currentTarget }) => setTime(currentTarget.currentTime)} />
     <div className="playback">
-      <button aria-label={playing ? '暂停' : '播放'} onClick={toggle}>{playing ? <Pause /> : <Play />}</button>
-      <input type="range" aria-label="播放进度" min={0} max={duration} step="any" disabled={!duration}
+      <button aria-label={playing ? t('pause') : t('play')} onClick={toggle}>{playing ? <Pause /> : <Play />}</button>
+      <input type="range" aria-label={t('position')} min={0} max={duration} step="any" disabled={!duration}
         value={time} aria-valuetext={playbackTime(time)}
         onChange={event => { ref.current!.currentTime = event.currentTarget.valueAsNumber }} />
       <span>{playbackTime(time)} / {playbackTime(duration)}</span>
-      <button aria-label={muted ? '取消静音' : '静音'} onClick={() => setMuted(!muted)}>{muted ? <VolumeX /> : <Volume2 />}</button>
+      <button aria-label={muted ? t('unmute') : t('mute')} onClick={() => setMuted(!muted)}>{muted ? <VolumeX /> : <Volume2 />}</button>
     </div>
   </>
 }
@@ -118,22 +119,22 @@ export function Preview({ file, open }: { file: Asset; open: () => void }) {
   }, [file, kind, failed, fail])
 
   return <>
-    {failed ? <p>暂时无法预览</p> : <>
-      {kind && !content && <p>正在读取…</p>}
+    {failed ? <p>{t('previewError')}</p> : <>
+      {kind && !content && <p>{t('reading')}</p>}
       {content?.kind === 'image' && <ZoomImage url={url} size={setResolution} fail={fail} />}
       {content?.kind === 'pdf' && <PdfPage data={content.data} fail={fail} />}
       {content?.kind === 'text' && <>
         <pre tabIndex={0}>{content.text}</pre>
-        {content.truncated && <small>仅显示开头部分</small>}
+        {content.truncated && <small>{t('truncated')}</small>}
       </>}
       {(content?.kind === 'video' || content?.kind === 'audio') &&
         <Player url={url} video={content.kind === 'video'} fail={fail} />}
     </>}
     <div className="preview-info">
-      <CopyField label="文件名" value={file.name} />
+      <CopyField label={t('fileName')} value={file.name} />
       <div>
-        <small>{file.category} · {bytes(file.size)} · {resolution || date(file.updated)}{file.local === false && ' · 未下载'}</small>
-        {canOpen(file) && <button title="在思源中打开" onClick={open}><ExternalLink />打开</button>}
+        <small>{filterLabel(file.category)} · {bytes(file.size)} · {resolution || date(file.updated)}{file.local === false && ' · ' + t('notDownloaded')}</small>
+        {canOpen(file) && <button title={t('openIn')} onClick={open}><ExternalLink />{t('open')}</button>}
       </div>
     </div>
   </>

@@ -1,4 +1,6 @@
 import { safeSegment } from './assets'
+import { locale } from './i18n'
+import { t } from './hostMessages'
 
 export function monthlyFolder(date: Date) {
   const two = (n: number) => String(n).padStart(2, '0')
@@ -27,7 +29,7 @@ function confirmed(path: string, folder: string) {
 }
 
 function label(file: unknown, index: number) {
-  const position = '第' + (index + 1) + '项'
+  const position = t('position', { position: index + 1 })
   if (!file || typeof file !== 'object' || !('name' in file) || typeof file.name !== 'string') return position
   const name = file.name.length > 36 ? file.name.slice(0, 24) + '…' + file.name.slice(-10) : file.name
   return position + ' ' + name.replace(/[\r\n\t]/g, ' ').replaceAll('&', '&amp;')
@@ -36,7 +38,7 @@ function label(file: unknown, index: number) {
 
 export function importNotice(result: Outcome, directedFolder?: string, existing?: ReadonlySet<string>) {
   if (result.status === 'failed' || result.status === 'canceled') return
-  const message = directedFolder ? '未能确认资源存放位置' : '本次未自动整理，已交由思源处理'
+  const message = directedFolder ? t('unconfirmed') : t('skipped')
   const rejected = new Set(result.rejected?.map(item => item.index))
   const failed = new Set(result.failedFiles?.map(item => item.index))
   const paths = new Map<number, string>()
@@ -55,6 +57,6 @@ export function importNotice(result: Outcome, directedFolder?: string, existing?
   })
   if (!affected.length) return
   if (result.input.files.length === 1) return message
-  const items = affected.slice(0, 3).map(i => label(result.input.files[i], i)).join('、')
-  return message + '（' + items + (affected.length > 3 ? '等' : '') + '）'
+  const items = affected.slice(0, 3).map(i => label(result.input.files[i], i)).join(locale() === 'zh-CN' ? '、' : ', ')
+  return t('importItems', { message, items: affected.length > 3 ? t('moreItems', { items }) : items })
 }

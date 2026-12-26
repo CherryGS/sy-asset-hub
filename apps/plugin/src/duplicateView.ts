@@ -1,3 +1,4 @@
+import { t } from './browserMessages'
 import { distinguish, type Asset, type Group, type Mode } from './assets'
 import type { DuplicateReport } from './duplicates'
 import { bytes } from './format'
@@ -35,7 +36,7 @@ export function duplicateView(matches: Asset[], members: ReadonlyMap<string, Gro
     if (!source) continue
     paths.add(match.path)
     const group = groups.get(source.key) ?? {
-      ...source, title: '第 ' + (groups.size + 1) + ' 组 · ' + source.title, files: [],
+      ...source, title: t('group', { n: groups.size + 1 }) + ' · ' + source.title, files: [],
     }
     group.files.push(match)
     groups.set(group.key, group)

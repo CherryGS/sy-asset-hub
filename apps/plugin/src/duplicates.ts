@@ -1,3 +1,4 @@
+import { t } from './usageMessages'
 import type { FileInfo } from './assets'
 
 export type Candidate = FileInfo & { size: number; statUpdated: number }
@@ -24,7 +25,7 @@ class ReadFailure extends Error {
 async function* chunks(file: Candidate, open: Open, stat: Stat, signal: AbortSignal) {
   signal.throwIfAborted()
   const reader = await open(file.path, file.size, signal).catch(() => undefined)
-  if (!reader) throw new ReadFailure(file, '本地内容读取失败')
+  if (!reader) throw new ReadFailure(file, t('readFailed'))
   const cancel = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancel)
   try {
@@ -46,7 +47,7 @@ async function* chunks(file: Candidate, open: Open, stat: Stat, signal: AbortSig
       }
     }
   } catch {
-    throw new ReadFailure(file, '本地内容读取失败或长度不符')
+    throw new ReadFailure(file, t('lengthMismatch'))
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
@@ -55,7 +56,7 @@ async function* chunks(file: Candidate, open: Open, stat: Stat, signal: AbortSig
   const fresh = await stat({ path: file.path }, signal).catch(() => undefined)
   signal.throwIfAborted()
   if (!fresh?.local || fresh.size !== file.size || fresh.statUpdated !== file.statUpdated) {
-    throw new ReadFailure(file, '文件已变化或无法重新核实')
+    throw new ReadFailure(file, t('recheckFailed'))
   }
 }
 

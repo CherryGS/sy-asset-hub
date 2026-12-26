@@ -1,3 +1,4 @@
+import { t } from './migrationMessages'
 import type { DirectoryEntry } from 'siyuan'
 import type { DesktopReads } from './desktopReads'
 import { safeSegment } from './assets'
@@ -8,14 +9,14 @@ import { pathKey as key, safeName, propose, type MigrationRow, type MigrationSco
 
 async function directory(path: string, signal: AbortSignal, local?: DesktopReads) {
   const entries = local ? await local.directory(path) : await post('/api/file/readDir', { path }, signal)
-  if (!Array.isArray(entries)) throw new Error('无法读取目录 ' + path)
+  if (!Array.isArray(entries)) throw new Error(t('readFolder', { path }))
   const index = new Map<string, DirectoryEntry | null>()
   function add(name: string, entry: DirectoryEntry) {
     const id = key(name)
     index.set(id, index.has(id) ? null : entry)
   }
   for (const entry of entries) {
-    if (typeof entry?.name !== 'string' || !entry.name) throw new Error('目录数据异常 ' + path)
+    if (typeof entry?.name !== 'string' || !entry.name) throw new Error(t('badFolder', { path }))
     add(entry.name, entry)
     try {
       const decoded = decodeURIComponent(entry.name)
@@ -36,16 +37,16 @@ export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
   }
   async function inspect(path: string, kind: 'folder' | 'file' | 'absent') {
     const parts = path.slice(1).split('/')
-    if (!path.startsWith('/') || !parts.every(safeSegment)) throw new Error('路径无效')
+    if (!path.startsWith('/') || !parts.every(safeSegment)) throw new Error(t('invalidPath'))
     let parent = ''
     for (const [i, part] of parts.entries()) {
       const { index } = await list(parent || '/')
       const entry = index.get(key(part))
       const last = i === parts.length - 1
       if (entry === undefined && kind === 'absent') return
-      if (last && kind === 'absent') throw new Error('路径已占用或存在歧义 ' + path)
+      if (last && kind === 'absent') throw new Error(t('occupied', { path }))
       if (!entry || entry.name !== part || entry.isSymlink !== false || entry.isDir !== (!last || kind === 'folder')) {
-        throw new Error('无法确认普通文件或目录 ' + part)
+        throw new Error(t('verifyEntry', { path: part }))
       }
       if (last) return entry
       parent += '/' + part
@@ -55,13 +56,13 @@ export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
     const entry = await inspect('/data/' + path, 'file')
     await inspect('/data/' + path + '.sya', 'absent')
     const current = await assetStat(path, signal, local)
-    if (Math.floor(current.statUpdated / 1000) !== entry?.updated) throw new Error('本地文件元数据不一致')
+    if (Math.floor(current.statUpdated / 1000) !== entry?.updated) throw new Error(t('metadata'))
     return current
   }
   async function vacant(path: string) {
     await inspect('/data/' + path, 'absent')
     await inspect('/data/' + path + '.sya', 'absent')
-    if (!await negativeStat(path, signal)) throw new Error('无法排除已有或未下载的目标文件')
+    if (!await negativeStat(path, signal)) throw new Error(t('targetExists'))
   }
   async function enumerate(scope: MigrationScope) {
     const rows: MigrationRow[] = []
@@ -84,16 +85,16 @@ export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
             const path = folder + '/' + entry.name
             if (entry.isDir === true && scope === 'root' && entry.isSymlink === false) continue
             if (entry.isSymlink !== false || typeof entry.isDir !== 'boolean' || index.get(key(entry.name)) !== entry) {
-              rows.push({ path, reason: '链接、路径有歧义或类型未知，未检查内容' })
+              rows.push({ path, reason: t('ambiguous') })
             } else if (entry.isDir) {
               if (safeName(entry.name)) pending.push(path)
-              else rows.push({ path, reason: '目录路径不安全，未检查内容' })
-            } else if (!safeSegment(entry.name)) rows.push({ path, reason: '无效文件名' })
+              else rows.push({ path, reason: t('unsafeDirectory') })
+            } else if (!safeSegment(entry.name)) rows.push({ path, reason: t('invalidName') })
             else add(path)
           }
         } catch {
           signal.throwIfAborted()
-          rows.push({ path: folder, reason: '无法确认或读取目录，未检查内容' })
+          rows.push({ path: folder, reason: t('unreadable') })
         }
       }
     }
@@ -108,20 +109,29 @@ export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
 
 export type Identity = { path: string; size: number; statUpdated: number; created: number }
 
+export class MigrationError extends Error {
+  readonly code: 'changed' | 'mismatch' | 'size' | 'invalid'
+
+  constructor(code: MigrationError['code'], message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
 export function unchanged(expected: Identity, actual: Identity) {
   if (expected.path !== actual.path || expected.created !== actual.created
     || expected.size !== actual.size || expected.statUpdated !== actual.statUpdated) {
-    throw new Error('文件在检查后已变化 ' + expected.path)
+    throw new MigrationError('changed', t('changed', { path: expected.path }))
   }
 }
 
 async function assetStat(path: string, signal: AbortSignal, local?: DesktopReads) {
   const present = await local?.stat(path)
   const stat = present ?? await post('/api/asset/statAsset', { path }, signal)
-  if (local && !present) throw new Error('本地文件已变化')
+  if (local && !present) throw new Error(t('localChanged'))
   const downloaded: unknown = stat?.downloaded
   if (!stat || (downloaded !== undefined && downloaded !== true) || !Number.isSafeInteger(stat.size) || stat.size < 0
-    || !Number.isSafeInteger(stat.created) || !Number.isSafeInteger(stat.updated)) throw new Error('本地文件不可用或元数据不一致')
+    || !Number.isSafeInteger(stat.created) || !Number.isSafeInteger(stat.updated)) throw new Error(t('localUnavailable'))
   return { path, size: stat.size, statUpdated: stat.updated, created: stat.created, local: true }
 }
 
@@ -132,19 +142,19 @@ async function verify(source: Identity, copy: Identity, signal: AbortSignal, loc
     const current = await assetStat(file.path, signal, local)
     unchanged(file.path === source.path ? source : copy, current)
     return current
-  }, signal)) throw new Error('副本与原件内容不符')
+  }, signal)) throw new MigrationError('mismatch', t('mismatch'))
 }
 
 export const supportedKernel = '3.9.1'
 export async function workspace(signal: AbortSignal) {
   const { workspaceDir, siyuanVer } = await post('/api/system/getWorkspaceInfo', {}, signal)
-  if (siyuanVer !== supportedKernel) throw new Error('当前仅支持思源 3.9.1 的迁移接口')
-  if (typeof workspaceDir !== 'string' || !workspaceDir.trim()) throw new Error('无法确认工作空间')
+  if (siyuanVer !== supportedKernel) throw new Error(t('unsupported'))
+  if (typeof workspaceDir !== 'string' || !workspaceDir.trim()) throw new Error(t('workspace'))
   return workspaceDir
 }
 
 export async function guard(expected: string, signal: AbortSignal) {
-  if (await workspace(signal) !== expected) throw new Error('工作空间已变化')
+  if (await workspace(signal) !== expected) throw new Error(t('workspaceChanged'))
   signal.throwIfAborted()
 }
 
@@ -159,8 +169,8 @@ export async function record(expected: string, path: string, data: object, signa
   await guard(expected, signal)
   signal.throwIfAborted()
   const response = await fetch('/api/file/putFile', { method: 'POST', body: form })
-  if (!response.ok || (await response.json()).code !== 0) throw new Error('写入恢复记录失败')
+  if (!response.ok || (await response.json()).code !== 0) throw new Error(t('recordWrite'))
   const entry = await (await pass(signal)).inspect(path, 'file')
-  if (!entry || !Number.isSafeInteger(entry.updated)) throw new Error('无法确认恢复记录')
+  if (!entry || !Number.isSafeInteger(entry.updated)) throw new Error(t('recordCheck'))
   return entry.updated
 }

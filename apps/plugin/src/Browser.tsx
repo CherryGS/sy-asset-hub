@@ -1,3 +1,4 @@
+import { fileCount, filterLabel, t } from './browserMessages'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, FolderInput, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
@@ -21,10 +22,10 @@ import { bytes, date } from './format'
 import { CopyField } from './CopyField'
 import { orderedSelection, resourceLinks } from './resourceLinks'
 
-const modes = [['flat', '全部', List], ['folder', '文件夹', Folders], ['document', '文档', FileText], ['duplicates', '重复', Files]] as const
+const modes = [['flat', List], ['folder', Folders], ['document', FileText], ['duplicates', Files]] as const
 type Filters = FileFilters & UsageFilters
 const noFilters: Filters = { ...noFileFilters, ...noUsageFilters }
-const columns: [SortKey, string][] = [['label', '名称'], ['ext', '扩展名'], ['size', '大小'], ['updated', '修改时间'], ['references', '引用']]
+const columns: SortKey[] = ['label', 'ext', 'size', 'updated', 'references']
 type FileOverlay = { kind: 'menu' | 'properties' | 'preview'; file: Asset; x: number; y: number }
 type FolderOverlay = { kind: 'folder'; path: string; x: number; y: number }
 type Popup = { kind: 'filters' | 'check' | 'summary' | 'duplicates' } | FileOverlay | FolderOverlay
@@ -290,14 +291,14 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     try {
       const text = resourceLinks(targets, byPath, inlineImages)
       if (!text) {
-        showMessage('资源路径已失效或存在歧义，未复制', 3000, 'error')
+        showMessage(t('ambiguousCopy'), 3000, 'error')
         return
       }
       if (clipboard) clipboard.setData('text/plain', text)
       else await navigator.clipboard.writeText(text)
-      showMessage(inlineImages ? '已复制 ' + targets.length + ' 个资源引用' : '已复制 Markdown 链接', 1500)
+      showMessage(inlineImages ? t('copiedReferences', { n: targets.length }) : t('copiedMarkdown'), 1500)
     } catch {
-      showMessage('复制失败，请检查剪贴板权限', 3000, 'error')
+      showMessage(t('clipboardError'), 3000, 'error')
     }
   }
   async function activate(file: Asset) {
@@ -343,10 +344,10 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   function usageCell(path: string, notice?: string) {
     const checked = state.latest.get(path)
     const changed = outdatedZero(byPath.get(path)!, checked, indexedAt)
-    const title = checkDescription(checked) + (changed ? '\n发现更新的引用线索，请重新查询' : '')
+    const title = checkDescription(checked) + (changed ? '\n' + t('newHintNotice') : '')
     return <div title={notice ? title + '\n' + notice : title} className="usage-count">
       {pending.has(path) && '… '}
-      {changed ? <small>新线索</small> : <>{checked?.historical && <small>历史 </small>}{displayCount(checked)}</>}
+      {changed ? <small>{t('newHints')}</small> : <>{checked?.historical && <small>{t('history')} </small>}{displayCount(checked)}</>}
     </div>
   }
 
@@ -354,13 +355,15 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     const GroupIcon = view ? Copy : mode === 'folder' ? Folder : FileText
     const closed = collapsed.has(group.key)
     const documentGroup = mode === 'document'
-    const split = documentGroup ? group.title.lastIndexOf('/') : -1
-    if (!asset) return <button className="group-heading" data-row={index} aria-expanded={!closed} title={mode === 'folder' ? group.key : group.title}
+    const heading = documentGroup && group.key === 'unknown' ? t('noDocuments') : group.title
+    const split = documentGroup ? heading.lastIndexOf('/') : -1
+    const count = group.count ?? group.files.length
+    if (!asset) return <button className="group-heading" data-row={index} aria-expanded={!closed} title={mode === 'folder' ? group.key : heading}
           onContextMenu={mode !== 'folder' ? undefined : event => contextMenu(event, { kind: 'folder', path: group.key })}
           style={{ paddingLeft: 10 + Math.min(depth * 16, 80) }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
-          <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
-          {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
-          <small className="group-count">{group.count ?? group.files.length}{view ? ' 份' : documentGroup && ' 个文件'}</small>
+          <ChevronRight /><GroupIcon /><span>{heading.slice(split + 1) || heading}</span>
+          {split > 0 && <small className="doc-parent">{heading.slice(0, split)}</small>}
+          <small className="group-count">{view ? t('copies', { n: count }) : documentGroup ? fileCount(count) : count}</small>
         </button>
     const live = byPath.get(asset.path)!
     const file = sizes.merge({ ...live, detail: asset.detail })
@@ -385,13 +388,13 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         onContextMenu={event => contextMenu(event, { kind: 'menu', file })}>
         <div className="filename" style={{ paddingLeft: documentGroup ? 48 : 10 + Math.min(80, depth * 16 + (group.key ? 20 : 0)) }}>
           <span className="file-icon" onMouseEnter={event => preview(file, event)} onMouseLeave={leave}
-            title={file.unavailable && (file.observed ? file.unavailable + ' · ' + date(file.observed) : '等待重新筛选')}>
-            {file.unavailable === '缺失' ? <FileWarning className="missing-icon" role="img" aria-label="缺失" />
-              : file.unavailable ? <FileQuestionMark role="img" aria-label="文件状态未确定" /> : <FileIcon file={file} />}
+            title={file.unavailable && (file.observed ? filterLabel(file.unavailable) + ' · ' + date(file.observed) : t('refilter'))}>
+            {file.unavailable === '缺失' ? <FileWarning className="missing-icon" role="img" aria-label={filterLabel('缺失')} />
+              : file.unavailable ? <FileQuestionMark role="img" aria-label={t('unknownFile')} /> : <FileIcon file={file} />}
           </span>
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
-          {notice && <small title={notice}>思源数据</small>}
-          {context && <small className="context-label">仅供对比</small>}
+          {notice && <small title={notice}>{t('systemFile')}</small>}
+          {context && <small className="context-label">{t('compareOnly')}</small>}
         </div>
         <div>{file.ext || '—'}</div><div>{file.unavailable ? '—' : sizes.get(file.path) ? bytes(file.size) : '…'}</div><div>{date(file.updated)}</div>
         {usageCell(file.path, notice)}
@@ -404,30 +407,30 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   const references = inspected ? [inspected] : selected
   return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
     <nav inert={!!state.migration}>
-      {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
-        aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{label}</span></button>)}
-      <div className="search"><Search /><input type="text" aria-label="搜索文件或文档" placeholder="搜索文件或文档" value={search}
+      {modes.map(([value, Icon]) => <button key={value} title={t(value)} aria-label={t(value)}
+        aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{t(value)}</span></button>)}
+      <div className="search"><Search /><input type="text" aria-label={t('search')} placeholder={t('search')} value={search}
         onChange={event => { apply(state); setSearch(event.target.value) }} />
-        {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => { apply(state); setSearch('') }}><X /></button>}
+        {search && <button aria-label={t('clearSearch')} title={t('clearSearch')} onClick={() => { apply(state); setSearch('') }}><X /></button>}
       </div>
-      <button className="filter-toggle" title="筛选" aria-label="筛选" aria-pressed={!!filterCount || popup?.kind === 'filters'}
+      <button className="filter-toggle" title={t('filter')} aria-label={t('filter')} aria-pressed={!!filterCount || popup?.kind === 'filters'}
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
         <SlidersHorizontal />{filterCount || null}</button>
-      <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state); reload() }}><RefreshCw /></button>
-      <button className="query-toggle" title="检查引用、缺失和重复文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
-        onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>检查</span></button>
-      <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
+      <button title={t('refreshHint')} aria-label={t('refresh')} onClick={() => { apply(state); reload() }}><RefreshCw /></button>
+      <button className="query-toggle" title={t('checkHint')} aria-label={t('check')} aria-expanded={popup?.kind === 'check'}
+        onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>{t('check')}</span></button>
+      <button title={t('hints')} aria-label={t('hints')} aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
     <div className="body" inert={!!state.migration}>
       <div className="table">
         <div className="grid-row headings">
-          {columns.map(([key, label]) => <button key={key}
-            title={key === 'references' ? '直接引用数。≥ 表示未查全，— 表示尚无确定计数。悬停数字查看时间。' : undefined}
+          {columns.map(key => <button key={key}
+            title={key === 'references' ? t('countHelp') : undefined}
             onClick={() => {
             apply(state)
             setAsc(key === sort ? !asc : key === 'label' || key === 'ext')
             setSort(key)
-          }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
+          }}>{t(key)}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
         </div>
         <VirtualRows list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
           reveal={shown === reveal ? reveal : undefined} onRevealed={waiting || pendingSizes ? undefined : stopReveal}
@@ -438,12 +441,12 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
             void copyLinks(selected, true, event.clipboardData)
           }}
           onScroll={() => { if (!popup || popup.kind === 'preview' || popup.kind === 'folder' || popup.kind === 'menu') dismiss() }}>
-          {view ? !grouped.length && <p>{comparing ? '正在检查重复文件…'
-            : !report ? '尚未检查，请在“检查”中选择“检查重复文件”'
-            : message || (copies.members.size ? '没有符合条件的重复文件'
-              : copies.stale ? '当前没有可显示的重复组'
-              : report.canceled || report.gaps.length ? '已检查的文件中尚未确认重复组' : '未发现重复文件')}</p>
-            : !files.length && <p>{message || (pendingSizes ? '正在读取文件大小…' : assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
+          {view ? !grouped.length && <p>{comparing ? t('checkingDuplicates')
+            : !report ? t('startDuplicates')
+            : message || (copies.members.size ? t('noMatchingDuplicates')
+              : copies.stale ? t('noGroups')
+              : report.canceled || report.gaps.length ? t('unconfirmedDuplicates') : t('noDuplicates'))}</p>
+            : !files.length && <p>{message || (pendingSizes ? t('readingSizes') : assets.length ? t('noMatches') : t('empty'))}</p>}
         </VirtualRows>
       </div>
       {showPane && <References files={references} context={{ state, docs, databases: byDatabase, jump }}
@@ -451,24 +454,24 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
-    <footer inert={!!state.migration}><span>{(loading || pendingSizes) && '暂列 '}{view
-      ? '命中 ' + view.paths.size + ' 个 · 共显示 ' + (view.paths.size + view.context.size) + ' 份'
-      : files.length + ' 个文件'}{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
-      {scan && !complete && !!assets.length && <span role="status">正在读取文件大小 {measured}/{assets.length}
-        {pendingSizes && ' · 完成后应用' + (sizeFilter ? '筛选' : '排序')}</span>}
-      {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
+    <footer inert={!!state.migration}><span>{(loading || pendingSizes) && t('provisional') + ' '}{view
+      ? t('duplicateTotal', { matches: view.paths.size, shown: view.paths.size + view.context.size })
+      : fileCount(files.length)}{selected.length > 0 && ' · ' + t('selected', { n: selected.length })}{total && ' · ' + total}</span>
+      {scan && !complete && !!assets.length && <span role="status">{t('sizeProgress', { done: measured, total: assets.length })}
+        {pendingSizes && ' · ' + t(sizeFilter ? 'applyFilter' : 'applySort')}</span>}
+      {(sizeError || dateError) && <span role="alert">{t('invalidRange', { error: sizeError || dateError })}</span>}
       {message && <span>{message}</span>}
-      {view && !loading && copies.stale && <span>文件已变化，部分结果已隐藏，请重新检查</span>}
+      {view && !loading && copies.stale && <span>{t('stale')}</span>}
       {view && report && (busy || state.scope !== 'duplicates') &&
         <button className="query-toggle reapply" onClick={() => setPopup({ kind: 'duplicates' })}>
-          {comparing && '上次 · '}{duplicateLabel(report)}
+          {comparing && t('previous') + ' · '}{duplicateLabel(report)}
         </button>}
-      {changed && <button className="reapply" onClick={() => apply(state)}>应用最新检查结果</button>}
+      {changed && <button className="reapply" onClick={() => apply(state)}>{t('applyLatest')}</button>}
       {busy ? <CheckProgress state={state} cancel={usage.cancel} />
-        : state.scope ? <button className="query-toggle result-summary" title="查看检查详情"
+        : state.scope ? <button className="query-toggle result-summary" title={t('checkDetails')}
           onClick={() => setPopup(popup?.kind === 'summary' || popup?.kind === 'duplicates'
             ? undefined : { kind: state.scope === 'duplicates' ? 'duplicates' : 'summary' })}>{summary}</button>
-          : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
+          : <span>{indexMessage || (state.memoryOnly ? t('memoryOnly') : state.latest.size ? t('loaded') : t('partialHints'))}</span>}
     </footer>
     {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
     {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
@@ -501,10 +504,10 @@ function FilterPanel({ assets, filters, notebooks, change }: {
   const { sizeError, dateError } = filterRanges(filters)
   const missingSize = useMemo(() => assets.some(file => file.size == null), [assets])
   const missingDate = useMemo(() => assets.some(file => file.updated == null), [assets])
-  function choice(value: string) {
+  function choice(value: string, label: string) {
     return <button key={value} aria-pressed={filters.types.has(value)}
       onClick={() => change({ ...filters, types: toggle(filters.types, value) })}>
-      {value.startsWith('.') ? value.slice(1) || '无扩展名' : value}
+      {label}
     </button>
   }
   function field(key: 'minimum' | 'maximum' | 'from' | 'through', label: string) {
@@ -514,82 +517,82 @@ function FilterPanel({ assets, filters, notebooks, change }: {
       onChange={e => change({ ...filters, [key]: e.target.value, [size ? 'unknownSize' : 'unknownDate']: false })} />
   }
   return <div className="popup filters">
-    <header>筛选<button onClick={() => change(noFilters)}>重置</button></header>
+    <header>{t('filter')}<button onClick={() => change(noFilters)}>{t('reset')}</button></header>
     <div className="choices">
-      <small>文件状态</small>
+      <small>{t('availability')}</small>
       {(['全部', '存在', '缺失', '未确定'] as const).map(value => {
         const availability = value === '全部' ? undefined : value
         return <button key={value} aria-pressed={filters.availability === availability}
-          onClick={() => change({ ...filters, availability })}>{value}</button>
+          onClick={() => change({ ...filters, availability })}>{filterLabel(value)}</button>
       })}
     </div>
-    <small>文件类型</small>
-    <div className="choices">{types.map(choice)}</div>
-    <small>扩展名</small>
-    <div className="choices">{extensions.map(choice)}</div>
+    <small>{t('type')}</small>
+    <div className="choices">{types.map(type => choice(type, filterLabel(type)))}</div>
+    <small>{t('extension')}</small>
+    <div className="choices">{extensions.map(ext => choice(ext, ext.slice(1) || t('noExtension')))}</div>
     <div className="filter-label">
-      <small>文件大小</small>
+      <small>{t('fileSize')}</small>
       {(missingSize || filters.unknownSize) && <button aria-pressed={filters.unknownSize}
-        onClick={() => change({ ...filters, minimum: '', maximum: '', unknownSize: !filters.unknownSize })}>仅大小未知</button>}
+        onClick={() => change({ ...filters, minimum: '', maximum: '', unknownSize: !filters.unknownSize })}>{t('unknownSize')}</button>}
     </div>
     <div className="range size-range">
-      {field('minimum', '最小值')}<small>至</small>{field('maximum', '最大值')}
-      <select aria-label="大小单位" value={filters.unit} onChange={e => change({ ...filters, unit: e.target.value as Filters['unit'] })}>
+      {field('minimum', t('min'))}<small>{t('to')}</small>{field('maximum', t('max'))}
+      <select aria-label={t('unit')} value={filters.unit} onChange={e => change({ ...filters, unit: e.target.value as Filters['unit'] })}>
         {Object.keys(units).map(unit => <option key={unit}>{unit}</option>)}
       </select>
     </div>
     {sizeError && <small role="alert">{sizeError}</small>}
     <div className="filter-label">
-      <small>修改日期</small>
+      <small>{t('date')}</small>
       {(missingDate || filters.unknownDate) && <button aria-pressed={filters.unknownDate}
-        onClick={() => change({ ...filters, from: '', through: '', unknownDate: !filters.unknownDate })}>仅时间未知</button>}
+        onClick={() => change({ ...filters, from: '', through: '', unknownDate: !filters.unknownDate })}>{t('unknownDate')}</button>}
     </div>
     <div className="range">
-      {field('from', '开始日期')}<small>至</small>{field('through', '结束日期')}
+      {field('from', t('from'))}<small>{t('to')}</small>{field('through', t('through'))}
     </div>
     {dateError && <small role="alert">{dateError}</small>}
     <div className="filter-label">
-      <small>存放目录</small>
+      <small>{t('directory')}</small>
       <label><input type="checkbox" checked={filters.recursive}
-        onChange={e => change({ ...filters, recursive: e.target.checked })} />包含子目录</label>
+        onChange={e => change({ ...filters, recursive: e.target.checked })} />{t('recursive')}</label>
     </div>
-    <input className="folder-filter" type="text" aria-label="存放目录" spellCheck={false}
-      placeholder="输入或粘贴目录路径，如 assets/2026" value={filters.folder}
+    <input className="folder-filter" type="text" aria-label={t('directory')} spellCheck={false}
+      placeholder={t('folderHint')} value={filters.folder}
       onChange={e => change({ ...filters, folder: e.target.value })} />
     <div className="usage-filters">
       <div className="choices">
-        <small>引用状态</small>
+        <small>{t('status')}</small>
         {statuses.map(status => <button key={status} aria-pressed={filters.status === status}
           onClick={() => change({ ...filters, ...(status === '有引用' ? {} : noUsageFilters),
-            status: filters.status === status ? '' : status })}>{status}</button>)}
+            status: filters.status === status ? '' : status })}>{filterLabel(status)}</button>)}
       </div>
       <div className="choices">
-        <small>引用来源</small>
+        <small>{t('source')}</small>
         {sources.map(source => <button key={source} aria-pressed={filters.sources.has(source)}
-          title={source === '题头图' ? '依据手动查询的题头图记录' : undefined}
+          title={source === '题头图' ? t('coverHint') : undefined}
           onClick={() => change({ ...filters, status: negative ? '' : filters.status,
-            sources: toggle(filters.sources, source) })}>{source}</button>)}
+            sources: toggle(filters.sources, source) })}>{filterLabel(source)}</button>)}
       </div>
-      <label><small>笔记本</small>
-        <select aria-label="引用笔记本" title="数据库按已知嵌入位置匹配笔记本" value={filters.notebook}
+      <label><small>{t('notebook')}</small>
+        <select aria-label={t('refNotebook')} title={t('embedHint')} value={filters.notebook}
           onChange={e => change({ ...filters, status: negative ? '' : filters.status, notebook: e.target.value })}>
-          <option value="">全部笔记本</option>
+          <option value="">{t('allBooks')}</option>
           {filters.notebook && !books.some(book => book.id === filters.notebook) &&
-            <option value={filters.notebook}>笔记本不可用</option>}
+            <option value={filters.notebook}>{t('unavailableBook')}</option>}
           {books.map(book => <option key={book.id} value={book.id}>
-            {book.name}{book.closed && '（已关闭）'}
+            {book.closed ? t('closedBook', { name: book.name }) : book.name}
           </option>)}
         </select>
       </label>
-      <p>{filters.sources.has('题头图') ? '题头图依据手动查询记录，筛选时不会自动查询。'
-        : '按已有线索和查询记录筛选。仅查全且为零时列为无引用。'}</p>
+      <p>{filters.sources.has('题头图') ? t('coverHelp')
+        : t('filterHelp')}</p>
     </div>
   </div>
 }
 function FolderMenu({ popup }: { popup: FolderOverlay }) {
   const { panel } = usePopupPosition(popup)
   return <div ref={panel} className="popup menu">
-    <CopyField label="目录路径" value={popup.path} caption="复制目录路径" />
+    <CopyField label={t('folderPath')} value={popup.path} caption={t('copyFolder')} />
   </div>
 }
 
@@ -640,19 +643,20 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate,
     return () => { active = false }
   }, [file, kind, sizes])
   return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
-    role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
+    role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? t('properties') : undefined}>
     {kind === 'menu' && <>
-      <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>复制为资源引用<small>{selection.length > 1 ? selection.length + ' 项' : 'Ctrl+C'}</small></button>
-      <button disabled={!query} onClick={query}>查询此文件的引用<Link2 /></button>
-      <button disabled={!migrate} onClick={migrate}>按月迁移此文件<FolderInput /></button>
-      <CopyField label="文件名" value={file.name} caption="复制文件名" />
-      <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
-      <button disabled={!!file.unavailable || selection.some(item => !!item.unavailable)} onClick={() => copy([file], false)}>复制 Markdown 链接</button>
-      <button onClick={() => details(file)}>属性<small>Alt+Enter</small></button>
+      <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>
+        {t(selection.length > 1 ? 'copyReferences' : 'copyReference')}<small>{selection.length > 1 ? t('items', { n: selection.length }) : 'Ctrl+C'}</small></button>
+      <button disabled={!query} onClick={query}>{t('checkFile')}<Link2 /></button>
+      <button disabled={!migrate} onClick={migrate}>{t('migrate')}<FolderInput /></button>
+      <CopyField label={t('fileName')} value={file.name} caption={t('copyName')} />
+      <CopyField label={t('assetPath')} value={file.path} caption={t('copyPath')} />
+      <button disabled={!!file.unavailable || selection.some(item => !!item.unavailable)} onClick={() => copy([file], false)}>{t('copyMarkdown')}</button>
+      <button onClick={() => details(file)}>{t('properties')}<small>Alt+Enter</small></button>
     </>}
     {kind === 'properties' && <>
       <header onPointerDown={startDrag}>
-        属性<button aria-label="关闭属性" onClick={close}><X /></button>
+        {t('properties')}<button aria-label={t('closeProperties')} onClick={close}><X /></button>
       </header>
       <div className="property-body"><Details file={info} /></div>
     </>}

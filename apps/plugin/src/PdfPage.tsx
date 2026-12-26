@@ -1,3 +1,4 @@
+import { t } from './browserMessages'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
@@ -75,12 +76,12 @@ export function PdfPage({ data, fail }: { data: Uint8Array; fail: () => void }) 
 
   return <>
     <div className="preview-stage pdf-page">
-      {pdf ? <canvas key={number} ref={canvas} aria-label={'第 ' + number + ' 页'} /> : <small>正在加载 PDF…</small>}
+      {pdf ? <canvas key={number} ref={canvas} aria-label={t('page', { n: number })} /> : <small>{t('loadingPdf')}</small>}
     </div>
     {pdf && <div className="preview-tools">
-      <button aria-label="上一页" disabled={number <= 1} onClick={() => setNumber(number - 1)}><ChevronLeft /></button>
+      <button aria-label={t('prevPage')} disabled={number <= 1} onClick={() => setNumber(number - 1)}><ChevronLeft /></button>
       <span>{number} / {pdf.numPages}</span>
-      <button aria-label="下一页" disabled={number >= pdf.numPages} onClick={() => setNumber(number + 1)}><ChevronRight /></button>
+      <button aria-label={t('nextPage')} disabled={number >= pdf.numPages} onClick={() => setNumber(number + 1)}><ChevronRight /></button>
     </div>}
   </>
 }

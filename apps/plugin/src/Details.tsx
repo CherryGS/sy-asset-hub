@@ -1,3 +1,5 @@
+import { filterLabel, t } from './browserMessages'
+import { locale } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
 import type { Asset } from './assets'
@@ -54,17 +56,17 @@ export function Details({ file }: { file: Asset }) {
   return <>
     {canPreview(file) && <Picture key={file.path} file={file} />}
     <dl className="file-fields">
-      <dt>文件名</dt><dd><CopyField label="文件名" value={file.name} /></dd>
-      <dt>资源路径</dt><dd><CopyField label="资源路径" value={file.path} /></dd>
+      <dt>{t('fileName')}</dt><dd><CopyField label={t('fileName')} value={file.name} /></dd>
+      <dt>{t('assetPath')}</dt><dd><CopyField label={t('assetPath')} value={file.path} /></dd>
     </dl>
-    {file.unavailable && <p className="unavailable">{file.unavailable} {file.observed && date(file.observed)}</p>}
-    <small>{file.category} · {bytes(file.size)} · {date(file.updated)}{file.local === false && ' · 未下载'}</small>
+    {file.unavailable && <p className="unavailable">{filterLabel(file.unavailable)} {file.observed && date(file.observed)}</p>}
+    <small>{filterLabel(file.category)} · {bytes(file.size)} · {date(file.updated)}{file.local === false && ' · ' + t('notDownloaded')}</small>
   </>
 }
 
 function ReferenceList({ file, jump, status }: { file: Asset; jump: LookupContext['jump']; status: string }) {
   return <>
-    {!status && !file.documents.size && !file.databases.length && <p>暂未找到引用线索</p>}
+    {!status && !file.documents.size && !file.databases.length && <p>{t('noHints')}</p>}
     {file.databases.map(db => {
       const fields = new Map<string, { name: string; count: number }>()
       for (const value of db.values) {
@@ -72,20 +74,20 @@ function ReferenceList({ file, jump, status }: { file: Asset; jump: LookupContex
         fields.set(key, { name: value.field, count: (fields.get(key)?.count ?? 0) + 1 })
       }
       const names = [...fields.values()].map(field => field.name + (field.count > 1 ? ' × ' + field.count : ''))
-      return <DatabaseRow key={db.id} name={db.name} detail={'字段 · ' + names.join('、')} title={db.id} />
+      return <DatabaseRow key={db.id} name={db.name} detail={t('fields') + ' · ' + names.join(locale() === 'en' ? ', ' : '、')} title={db.id} />
     })}
     <ReferenceRows items={[...file.documents]}>{([id, hints]) => {
       const doc = hints[0]
       const path = doc.hpath || ''
       const split = path.lastIndexOf('/')
       const links = hints.map(hint => 'database' in hint
-        ? { target: hint.block_id, kind: '嵌入位置', excerpt: '数据库 · ' + hint.database }
+        ? { target: hint.block_id, kind: '嵌入位置', excerpt: t('database') + ' · ' + hint.database }
         : { target: hint.block_id, kind: '线索', excerpt: excerptText(hint) })
       return <DocumentLinks key={id} links={links}
         name={doc.title || path.slice(split + 1) || id} path={split > 0 ? path.slice(0, split) : ''}
         open={target => jump(target, doc.box)} />
     }}</ReferenceRows>
-    <p>快速线索可能遗漏已关闭的笔记本。{file.databases.length > 0 && '嵌入视图可能隐藏该字段。'}</p>
+    <p>{t('quickWarning')}{file.databases.length > 0 && (locale() === 'en' ? ' ' : '') + t('hiddenField')}</p>
   </>
 }
 
@@ -95,14 +97,14 @@ function FileReferences({ file, context, status }: { file: Asset; context: Looku
   const previous = context.state.previous.get(file.path)
   const observation = source === 'previous' ? previous : source === 'latest' ? result : undefined
   return <>
-    {result ? <div className="sources" role="group" aria-label="引用来源">
+    {result ? <div className="sources" role="group" aria-label={t('source')}>
       <button aria-pressed={source === 'latest'} onClick={() => setSource('latest')}>
-        {result.historical ? '历史记录' : '本次查询'}
+        {result.historical ? t('historical') : t('current')}
       </button>
       {previous && <button title={date(previous.time)} aria-pressed={source === 'previous'}
-        onClick={() => setSource('previous')}>上次记录</button>}
-      <button aria-pressed={source === 'quick'} onClick={() => setSource('quick')}>快速线索</button>
-    </div> : <div className="coverage">快速线索 · 尚未完整查询</div>}
+        onClick={() => setSource('previous')}>{t('previousCheck')}</button>}
+      <button aria-pressed={source === 'quick'} onClick={() => setSource('quick')}>{t('quick')}</button>
+    </div> : <div className="coverage">{t('quick')} · {t('noFullCheck')}</div>}
     {observation ? <Findings context={context} file={file} observation={observation} />
       : <ReferenceList file={file} jump={context.jump} status={status} />}
   </>
@@ -122,35 +124,35 @@ export function References({ files, context, query, status, width, resize, close
           resize(Math.max(200, Math.min(bounds.width * (bounds.width < 525 ? 0.85 : 0.45), bounds.right - event.clientX)))
         }
       }} />
-    <header>引用
-      <button className="check-selected" title={files.length ? '完整查询选中的 ' + files.length + ' 个文件' : '请先选择文件'}
-        disabled={!files.length || busy} onClick={query}>查询引用</button>
-      <button aria-label="收起引用" onClick={close}><X /></button>
+    <header>{t('refPane')}
+      <button className="check-selected" title={files.length ? t('checkSelection', { n: files.length }) : t('selectFirst')}
+        disabled={!files.length || busy} onClick={query}>{t('checkReferences')}</button>
+      <button aria-label={t('collapse')} onClick={close}><X /></button>
     </header>
     <div className="locations" key={files.length === 1 ? files[0].path : 'selection'}>
-      {!files.length && <p>选择文件，查看关联文档和数据库引用</p>}
+      {!files.length && <p>{t('selectHelp')}</p>}
       {!!files.length && status && <p>{status}</p>}
       <ReferenceRows items={files}>{file => {
         const result = state.latest.get(file.path)
         const notice = systemFileNotice(file)
         const content = <>
           {notice && <p>{notice}</p>}
-          {file.unavailable && <p className="unavailable">文件{file.unavailable} {file.observed ? date(file.observed) : '· 等待重新筛选'}</p>}
-          {pending.has(file.path) && <p>正在查询，原有结果仅供参考。</p>}
+          {file.unavailable && <p className="unavailable">{t('fileStatus', { status: filterLabel(file.unavailable) })} {file.observed ? date(file.observed) : '· ' + t('refilter')}</p>}
+          {pending.has(file.path) && <p>{t('checkingHint')}</p>}
           <FileReferences key={result?.time} file={file} context={context} status={status} />
         </>
         return files.length > 1
           ? <Disclosure key={file.path} summary={<>
                 <ChevronRight /><span title={file.path}>{file.label}{file.detail && <small>{file.detail}</small>}</span>
-                <small title={checkDescription(result)}>{pending.has(file.path) ? '查询中'
-                  : result ? (result.historical ? '历史 · ' : '') + (result.complete ? '已查全 ' : '未查全 ') + displayCount(result)
-                    : '未查询'}</small>
+                <small title={checkDescription(result)}>{pending.has(file.path) ? t('checking')
+                  : result ? (result.historical ? t('historical') + ' · ' : '') + t(result.complete ? 'complete' : 'incomplete') + ' ' + displayCount(result)
+                    : t('unchecked')}</small>
               </>}>
               {content}
             </Disclosure>
           : <div key={file.path}>
               <div className="reference-file">
-                <CopyField label="文件名" value={file.name} caption={file.label} />
+                <CopyField label={t('fileName')} value={file.name} caption={file.label} />
                 {file.detail && <small>{file.detail}</small>}
               </div>
               {content}

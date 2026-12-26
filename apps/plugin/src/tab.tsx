@@ -4,10 +4,12 @@ import { Browser } from './Browser'
 import { tabInbox } from './editor'
 import type { UsageService } from './usage'
 import styles from './index.css?inline'
+import { locale } from './i18n'
 
 export function mountTab(panel: Element, title: string, app: App, usage: UsageService) {
   const doc = panel.ownerDocument
   const host = doc.createElement('div')
+  host.lang = locale()
   const shadow = host.attachShadow({ mode: 'open' })
   const style = doc.createElement('style')
   style.textContent = styles

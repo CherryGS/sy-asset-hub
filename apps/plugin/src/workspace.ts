@@ -1,3 +1,4 @@
+import { t } from './browserMessages'
 import { desktopReads, type DesktopReads } from './desktopReads'
 import type { Entry } from './desktopFiles'
 import type { APIPOSTRoutes } from 'siyuan'
@@ -67,7 +68,7 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
     const data = await directory('/data')
     const roots = data.filter(entry => entry?.name === 'assets')
     if (roots.length !== 1 || roots[0].isDir !== true || roots[0].isSymlink !== false) {
-      gaps.push('无法确认 assets 为安全的本地目录')
+      gaps.push(t('unsafeAssets'))
       return { files, partial: true }
     }
   }
@@ -76,13 +77,13 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
     try {
       const order = beginRead()
       const entries = await directory('/data/' + folder)
-      if (!Array.isArray(entries)) throw new Error('Invalid directory')
+      if (!Array.isArray(entries)) throw new Error(t('invalidDirectory'))
       directories?.set(folder, order)
       if (directories && entries.some(entry => entry?.isSymlink !== false || typeof entry.isDir !== 'boolean')) partial = true
       return { entries, order }
     } catch (error) {
       if (signal.aborted || folder === 'assets') throw error
-      gaps?.push('目录读取失败 · ' + folder)
+      gaps?.push(t('folderFailed') + ' · ' + folder)
       partial = true
       return { entries: [], order: 0 }
     }
@@ -108,7 +109,7 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
       for (const entry of entries) {
         if (!entry || entry.isSymlink || typeof entry.name !== 'string' || !safeSegment(entry.name)
           || (gaps && (entry.isSymlink !== false || typeof entry.isDir !== 'boolean' || ambiguous.has(entry.name)))) {
-          gaps?.push('跳过链接、无效或有歧义的路径 · ' + folder + '/' + (entry?.name ?? ''))
+          gaps?.push(t('skipPath') + ' · ' + folder + '/' + (entry?.name ?? ''))
           partial = true
           continue
         }
@@ -145,7 +146,7 @@ async function queryPages<T>(query: string, signal: AbortSignal) {
       const stmt = `${query} LIMIT ${page} OFFSET ${items.length}`
       const rows = await post('/api/query/sql', { stmt }, signal) as unknown as T[] | null
       if (rows === null) break
-      if (!Array.isArray(rows)) throw new Error('Invalid SQL response')
+      if (!Array.isArray(rows)) throw new Error(t('invalidSql'))
       items.push(...rows)
       if (rows.length < page) break
     }
@@ -237,7 +238,7 @@ export async function metadata(file: FileInfo, signal: AbortSignal, local?: Desk
   if (/[?#%]/.test(file.path)) return file
   const present = await local?.stat(file.path)
   const stat = present ?? await post('/api/asset/statAsset', { path: file.path }, signal)
-  if (local && !present && stat?.downloaded !== false) throw new Error('本地文件已变化')
+  if (local && !present && stat?.downloaded !== false) throw new Error(t('localChanged'))
   if (!stat || !Number.isSafeInteger(stat.size) || stat.size < 0) return file
   return { ...file, size: stat.size, updated: file.updated || stat.updated, statUpdated: stat.updated, local: stat.downloaded !== false }
 }

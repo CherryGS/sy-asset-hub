@@ -1,3 +1,4 @@
+import { t } from './usageMessages'
 import type { AssetRelinkItemResult, AssetReference, AssetReferencesData } from 'siyuan'
 import { resolveHint, safeSegment } from './assets'
 import type { Notebook, Observation, ValueUsage } from './usage'
@@ -43,24 +44,24 @@ function collect(result: Observation, rows: AssetReference[], books: Map<string,
     if (row?.notebook && (books?.get(row.notebook)?.encrypted || skipped.has(row.notebook))) continue
     if (!row || !matches(result.path, row, inventory)
       || !(noteTypes.has(row.type) || row.type === 'av-asset' || row.type === 'av-url')) {
-      issues.add('部分引用的类型或目标无法确认')
+      issues.add(t('invalidReference'))
       continue
     }
     const { type, notebook, rootID, blockID, avID, valueID } = row
     if (notebook && !books?.has(notebook)) {
-      issues.add('引用所属笔记本无法确认')
+      issues.add(t('unknownNotebook'))
       continue
     }
     if (avID || valueID || type.startsWith('av-')) {
       if (!present(avID) || !present(valueID)) {
-        issues.add('数据库或字段值标识缺失')
+        issues.add(t('missingId'))
         continue
       }
       const key = JSON.stringify([avID, valueID])
       const cell: ValueUsage = cells.get(key) ?? { avID, valueID, owners: [] }
       cells.set(key, cell)
       if (!notebook && !rootID) continue
-      if (!present(notebook) || !present(rootID)) issues.add('数据库所在文档无法确认')
+      if (!present(notebook) || !present(rootID)) issues.add(t('unknownEmbedding'))
       else {
         const embedding = JSON.stringify([avID, valueID, notebook, rootID])
         if (embeddings.has(embedding)) continue
@@ -71,7 +72,7 @@ function collect(result: Observation, rows: AssetReference[], books: Map<string,
     } else if (present(notebook) && present(rootID) && (blockID === '' || present(blockID))) {
       result.notes.push({ type, notebook, rootID, blockID })
     } else {
-      issues.add('引用所在文档无法确认')
+      issues.add(t('unknownDocument'))
     }
   }
   result.values = [...cells.values()]
@@ -85,24 +86,24 @@ export function interpretBatch(paths: readonly string[], batch: unknown, books: 
   const excluded = new Set<string>()
   const skipped = new Set<string>()
   for (const book of books?.values() ?? []) if (book.encrypted) excluded.add(book.name || book.id)
-  if (!books && !canceled && paths.some(requestPath)) common.add('无法读取笔记本列表，请检查权限后重试')
+  if (!books && !canceled && paths.some(requestPath)) common.add(t('notebooksFailed'))
   if (data) {
-    if (data.skippedNotebooks !== null && !Array.isArray(data.skippedNotebooks)) common.add('跳过的笔记本无法确认')
+    if (data.skippedNotebooks !== null && !Array.isArray(data.skippedNotebooks)) common.add(t('unknownSkipped'))
     else for (const id of data.skippedNotebooks ?? []) {
       if (!present(id)) {
-        common.add('跳过的笔记本无法确认')
+        common.add(t('unknownSkipped'))
         continue
       }
       skipped.add(id)
       const book = books?.get(id)
-      if (!book?.encrypted) common.add('未检查笔记本 ' + (book?.name || id))
+      if (!book?.encrypted) common.add(t('notChecked', { name: book?.name || id }))
     }
     if (data.unavailableAttributeViews != null && !Array.isArray(data.unavailableAttributeViews)) {
-      common.add('无法确认数据库可用性')
+      common.add(t('unknownDatabases'))
     } else for (const item of data.unavailableAttributeViews ?? []) {
       if (item && books?.get(item.notebook)?.encrypted) continue
       const id = item?.avID || item?.blockID || item?.rootID
-      common.add(present(id) ? '无法读取数据库 ' + id : '部分数据库无法读取')
+      common.add(present(id) ? t('databaseFailed', { id }) : t('someDatabasesFailed'))
     }
   }
 
@@ -110,7 +111,7 @@ export function interpretBatch(paths: readonly string[], batch: unknown, books: 
   if (Array.isArray(data?.items)) {
     for (const item of data.items) {
       if (!present(item?.oldPath)) {
-        common.add('部分文件的查询结果格式异常')
+        common.add(t('invalidResults'))
         continue
       }
       items.set(item.oldPath, items.has(item.oldPath) ? undefined : item)
@@ -123,12 +124,12 @@ export function interpretBatch(paths: readonly string[], batch: unknown, books: 
     }
     const encoded = requestPath(path)
     const item = encoded && items.get(encoded)
-    if (canceled) issues.add('查询已取消')
-    else if (!encoded) issues.add('文件路径存在歧义，无法确认目标')
-    else if (response?.code !== 0) issues.add('思源未完成查询，请检查版本、权限和只读状态后重试')
-    else if (!item) issues.add('文件的查询结果缺失或重复，请重试')
-    else if (item.ok !== true || item.reason) issues.add('思源未能确认文件路径或完成检查，请核对重名资源后重试')
-    else if (item.references !== null && !Array.isArray(item.references)) issues.add('引用列表格式异常')
+    if (canceled) issues.add(t('checkCanceled'))
+    else if (!encoded) issues.add(t('ambiguousPath'))
+    else if (response?.code !== 0) issues.add(t('checkFailed'))
+    else if (!item) issues.add(t('missingResult'))
+    else if (item.ok !== true || item.reason) issues.add(t('unverified'))
+    else if (item.references !== null && !Array.isArray(item.references)) issues.add(t('invalidList'))
     else if (item.references?.length) collect(result, item.references, books, skipped, issues, inventory)
     result.issues = [...issues]
     result.complete = issues.size === 0

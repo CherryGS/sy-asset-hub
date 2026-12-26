@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setLocale } from './i18n'
 import { executeMigration, previewMigration } from './migration'
 import { history, openBatch, prepareRebuild, readReport } from './migrationHistory'
 import { defaults, propose, selection } from './migrationRules'
@@ -197,6 +198,28 @@ describe('local migration reports', () => {
     expect(reads.some(read => read.includes('progress'))).toBe(false)
     await expect(prepareRebuild(entry, signal)).rejects.toThrow()
     await expect(openBatch(entry, signal)).rejects.toThrow()
+  })
+
+  it('keeps diagnostic codes and saved reports intact across locale changes', async () => {
+    setLocale('en')
+    try {
+      const { run, files, report, config, entry } = await fixture()
+      config.wrongCopy = true
+      const result = await run()
+      expect(result.rows[0].checks.content?.result).toBe('mismatch')
+      const text = files.get(report)!
+      expect(text).toContain('Content comparison before rewriting · Content mismatch')
+      expect(text).toContain('Direct references before migration: 4')
+      setLocale('zh-CN')
+      expect(await readReport(entry, signal)).toEqual(text)
+      files.delete(report)
+      const rebuilt = await prepareRebuild(entry, signal)
+      expect(rebuilt.complete).toBe(true)
+      await rebuilt.publish(signal)
+      expect(files.get(report)).toContain('改写前内容比对 · 内容不符')
+    } finally {
+      setLocale('zh-CN')
+    }
   })
 
   it.each(['copy', 'reply', 'stop', 'end'])('reports available diagnostics for %s', async problem => {
