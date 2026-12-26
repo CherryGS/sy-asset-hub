@@ -21,6 +21,7 @@ export type Observation = {
 
 export type UsageSnapshot = {
   status: 'idle' | 'running' | 'canceling' | 'canceled' | 'done'
+  progress?: { phase: 'inventory' | 'notebooks' | 'lookup'; started: number; count: number }
   scope?: UsageScope
   paths: readonly string[]
   time?: number
@@ -123,19 +124,24 @@ export class UsageService {
   async start(scope: UsageScope, paths: readonly string[], partial = false, inventoryPaths: readonly string[] = paths) {
     if (this.active || this.lifetime.signal.aborted) return
     let targets = [...new Set(paths)]
-    const knownPaths = new Set(inventoryPaths)
+    const knownPaths = scope === 'all' ? undefined : new Set(inventoryPaths)
     if (scope !== 'all' && !targets.length) return
     const controller = new AbortController()
     const { signal } = controller
     this.active = controller
-    this.update({ status: 'running', scope, paths: targets, issues: [], time: undefined })
+    const started = Date.now()
+    this.update({ status: 'running', scope, paths: targets, issues: [], time: undefined,
+      progress: scope === 'all' ? { phase: 'inventory', started, count: 0 }
+        : { phase: 'notebooks', started, count: targets.length } })
     const issues: string[] = []
     let batch: unknown
     let books: Map<string, Notebook> | undefined
     try {
       if (scope === 'all') {
         try {
-          const fresh = await inventory(signal)
+          const fresh = await inventory(signal, files => {
+            if (!signal.aborted) this.update({ progress: { phase: 'inventory', started, count: files.length } })
+          })
           signal.throwIfAborted()
           targets = [...new Set(fresh.files.map(file => file.path))]
           partial = fresh.partial
@@ -145,11 +151,13 @@ export class UsageService {
         signal.throwIfAborted()
         if (partial) issues.push('资源列表不完整，仅查询已列出的文件')
         if (!targets.length) issues.push('未找到可查询的资源文件')
-        this.update({ paths: targets, issues: [...issues] })
+        this.update({ paths: targets, issues: [...issues], progress: { phase: 'notebooks', started, count: targets.length } })
       }
       const encoded = targets.map(requestPath).filter(path => !!path)
       if (encoded.length) {
         books = await readNotebooks(signal).catch(() => undefined)
+        signal.throwIfAborted()
+        this.update({ progress: { phase: 'lookup', started, count: encoded.length } })
         batch = await post('/api/asset/findAssetReferences', signal, { paths: encoded })
       }
     } catch {
@@ -165,7 +173,7 @@ export class UsageService {
     const problems = new Set(issues)
     if (signal.aborted) problems.add('查询已取消')
     let changed = false
-    const allPaths = scope === 'all' ? new Set(targets) : knownPaths
+    const allPaths = knownPaths ?? new Set(targets)
     for (const result of interpretBatch(targets, signal.aborted ? undefined : batch, books, time, signal.aborted, allPaths)) {
       result.issues.forEach(issue => problems.add(issue))
       const old = this.saved.get(result.path)
@@ -180,7 +188,7 @@ export class UsageService {
     this.active = undefined
     this.update({
       status: signal.aborted ? 'canceled' : 'done', issues: [...problems], latest, previous,
-      time, notebooks: books ?? this.snapshot.notebooks,
+      time, progress: undefined, notebooks: books ?? this.snapshot.notebooks,
     })
   }
 

@@ -65,17 +65,19 @@ export function forBrowsing(assets: Asset[], observations: ReadonlyMap<string, O
   if (!observations.size) return assets
   return assets.map(file => {
     const checked = observations.get(file.path)
-    if (!checked) return file
-    const associations = new Map(file.documents)
-    const owners = [...checked.notes, ...checked.values.flatMap(value => value.owners)]
-    for (const { rootID, notebook } of owners) {
-      if (!rootID || associations.has(rootID)) continue
+    if (!checked || (!checked.notes.length && !checked.values.length)) return file
+    let associations = file.documents
+    function add({ rootID, notebook }: { rootID: string; notebook: string }) {
+      if (!rootID || associations.has(rootID)) return
+      if (associations === file.documents) associations = new Map(file.documents)
       const doc = documents.get(rootID)
       associations.set(rootID, [{
         root_id: rootID, block_id: rootID, box: notebook, title: doc?.title || rootID,
         hpath: doc?.hpath || '', path: file.path, excerpt: '',
       }])
     }
-    return { ...file, documents: associations }
+    checked.notes.forEach(add)
+    for (const value of checked.values) value.owners.forEach(add)
+    return associations === file.documents ? file : { ...file, documents: associations }
   })
 }

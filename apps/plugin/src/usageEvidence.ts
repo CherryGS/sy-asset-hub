@@ -37,6 +37,7 @@ function present(id: unknown): id is string {
 function collect(result: Observation, rows: AssetReference[], books: Map<string, Notebook> | undefined,
   skipped: Set<string>, issues: Set<string>, inventory: ReadonlySet<string>) {
   const cells = new Map<string, ValueUsage>()
+  const embeddings = new Set<string>()
   for (const row of rows) {
     if (row?.type === 'ocr' || row?.type === 'annotation-file') continue
     if (row?.notebook && (books?.get(row.notebook)?.encrypted || skipped.has(row.notebook))) continue
@@ -60,7 +61,10 @@ function collect(result: Observation, rows: AssetReference[], books: Map<string,
       cells.set(key, cell)
       if (!notebook && !rootID) continue
       if (!present(notebook) || !present(rootID)) issues.add('数据库所在文档无法确认')
-      else if (!cell.owners.some(owner => owner.notebook === notebook && owner.rootID === rootID)) {
+      else {
+        const embedding = JSON.stringify([avID, valueID, notebook, rootID])
+        if (embeddings.has(embedding)) continue
+        embeddings.add(embedding)
         // The kernel can return a row block ID instead of an embedding block ID.
         cell.owners.push({ notebook, rootID })
       }
@@ -125,7 +129,7 @@ export function interpretBatch(paths: readonly string[], batch: unknown, books: 
     else if (!item) issues.add('文件的查询结果缺失或重复，请重试')
     else if (item.ok !== true || item.reason) issues.add('思源未能确认文件路径或完成检查，请核对重名资源后重试')
     else if (item.references !== null && !Array.isArray(item.references)) issues.add('引用列表格式异常')
-    else collect(result, item.references ?? [], books, skipped, issues, inventory)
+    else if (item.references?.length) collect(result, item.references, books, skipped, issues, inventory)
     result.issues = [...issues]
     result.complete = issues.size === 0
     return result

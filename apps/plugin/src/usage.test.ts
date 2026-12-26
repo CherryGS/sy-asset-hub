@@ -55,6 +55,17 @@ describe('saved usage evidence', () => {
     expect(result.issues.join()).toMatch(/unknown/)
   })
 
+  it('keeps each database embedding once per cell in first-seen order even for large repeated batches', () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
+      ...link, type: 'av-asset', avID: 'av', valueID: 'cell', rootID: 'doc-' + i,
+    }))
+    const result = check([...rows, ...rows, { ...rows[0], valueID: 'other' }])
+    expect(result.complete).toBe(true)
+    expect(result.values).toHaveLength(2)
+    expect(result.values[0].owners).toEqual(rows.map(({ rootID, notebook }) => ({ rootID, notebook })))
+    expect(result.values[1].owners).toEqual([{ rootID: 'doc-0', notebook: 'box' }])
+  })
+
   it('requires a successful, unambiguous target and a complete pass for zero', () => {
     expect(check([]).complete).toBe(true)
     for (const batch of [
@@ -102,6 +113,29 @@ function host() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('plugin usage service', () => {
+  it('reports discovery separately from the supported lookup count and makes a single fresh batch request', async () => {
+    const { lookup } = host()
+    const service = new UsageService()
+    const phases: string[] = []
+    const starts = new Set<number>()
+    service.subscribe(() => {
+      const { progress } = service.getSnapshot()
+      if (!progress) return
+      starts.add(progress.started)
+      phases.push(progress.phase + ':' + progress.count)
+    })
+    await service.start('all', [path, other])
+    expect(phases).toEqual(['inventory:0', 'notebooks:1', 'lookup:1'])
+    expect(starts.size).toBe(1)
+    expect(service.getSnapshot().progress).toBeUndefined()
+    phases.length = 0
+    await service.start('selected', [path, other, path, 'assets/a%20b.png'])
+    expect(phases).toEqual(['notebooks:3', 'lookup:2'])
+    expect(lookup.mock.calls.map(([paths]) => paths)).toEqual([[other], [encoded, other]])
+    expect(service.getSnapshot().latest.get('assets/a%20b.png')?.complete).toBe(false)
+    service.dispose()
+  })
+
   it('loads notebook choices without a scan or a cached check', async () => {
     const { lookup } = host()
     const service = new UsageService()
@@ -123,6 +157,7 @@ describe('plugin usage service', () => {
     await pending
     expect(lookup).not.toHaveBeenCalled()
     expect(service.getSnapshot().status).toBe('canceled')
+    expect(service.getSnapshot().progress).toBeUndefined()
     service.dispose()
   })
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
 import type { Asset } from './assets'
 import { canPreview, imageBlob } from './workspace'
-import { DatabaseRow, DocumentLinks, Findings, type LookupContext } from './Lookup'
+import { DatabaseRow, Disclosure, DocumentLinks, Findings, ReferenceRows, type LookupContext } from './Lookup'
 import { checkDescription, checking, displayCount } from './observations'
 import { bytes, date, excerptText } from './format'
 import { CopyField } from './CopyField'
@@ -73,7 +73,7 @@ function ReferenceList({ file, jump, status }: { file: Asset; jump: LookupContex
       const names = [...fields.values()].map(field => field.name + (field.count > 1 ? ' × ' + field.count : ''))
       return <DatabaseRow key={db.id} name={db.name} detail={'字段 · ' + names.join('、')} title={db.id} />
     })}
-    {[...file.documents].map(([id, hints]) => {
+    <ReferenceRows items={[...file.documents]}>{([id, hints]) => {
       const doc = hints[0]
       const path = doc.hpath || ''
       const split = path.lastIndexOf('/')
@@ -83,7 +83,7 @@ function ReferenceList({ file, jump, status }: { file: Asset; jump: LookupContex
       return <DocumentLinks key={id} links={links}
         name={doc.title || path.slice(split + 1) || id} path={split > 0 ? path.slice(0, split) : ''}
         open={target => jump(target, doc.box)} />
-    })}
+    }}</ReferenceRows>
     <p>快速线索可能遗漏已关闭的笔记本。{file.databases.length > 0 && '嵌入视图可能隐藏该字段。'}</p>
   </>
 }
@@ -111,7 +111,8 @@ export function References({ files, context, query, status, width, resize, close
   files: Asset[]; context: LookupContext; query: () => void; status: string; width: number; resize: (n: number) => void; close: () => void
 }) {
   const { state } = context
-  const pending = useMemo(() => new Set(checking(state) ? state.paths : []), [state])
+  const busy = checking(state)
+  const pending = useMemo(() => new Set(busy ? state.paths : []), [busy, state.paths])
   return <aside style={{ width }}>
     <div className="grip" onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={event => {
@@ -122,28 +123,27 @@ export function References({ files, context, query, status, width, resize, close
       }} />
     <header>引用
       <button className="check-selected" title={files.length ? '完整查询选中的 ' + files.length + ' 个文件' : '请先选择文件'}
-        disabled={!files.length || checking(state)} onClick={query}>查询引用</button>
+        disabled={!files.length || busy} onClick={query}>查询引用</button>
       <button aria-label="收起引用" onClick={close}><X /></button>
     </header>
     <div className="locations" key={files.length === 1 ? files[0].path : 'selection'}>
       {!files.length && <p>选择文件，查看关联文档和数据库引用</p>}
       {!!files.length && status && <p>{status}</p>}
-      {files.map(file => {
+      <ReferenceRows items={files}>{file => {
         const result = state.latest.get(file.path)
         const content = <>
           {pending.has(file.path) && <p>正在查询，原有结果仅供参考。</p>}
           <FileReferences key={result?.time} file={file} context={context} status={status} />
         </>
         return files.length > 1
-          ? <details key={file.path}>
-              <summary title={file.path}>
-                <ChevronRight /><span>{file.label}{file.detail && <small>{file.detail}</small>}</span>
+          ? <Disclosure key={file.path} summary={<>
+                <ChevronRight /><span title={file.path}>{file.label}{file.detail && <small>{file.detail}</small>}</span>
                 <small title={checkDescription(result)}>{pending.has(file.path) ? '查询中'
                   : result ? (result.historical ? '历史 · ' : '') + (result.complete ? '已查全 ' : '未查全 ') + displayCount(result)
                     : '未查询'}</small>
-              </summary>
+              </>}>
               {content}
-            </details>
+            </Disclosure>
           : <div key={file.path}>
               <div className="reference-file">
                 <CopyField label="文件名" value={file.name} caption={file.label} />
@@ -151,7 +151,7 @@ export function References({ files, context, query, status, width, resize, close
               </div>
               {content}
             </div>
-      })}
+      }}</ReferenceRows>
     </div>
   </aside>
 }

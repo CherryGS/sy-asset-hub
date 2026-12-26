@@ -210,7 +210,21 @@ footer { flex-wrap: wrap; row-gap: 2px; }
 footer button { font-size: 12px; min-height: 21px; }
 footer .result-summary, .check-progress { margin-left: auto; }
 footer .result-summary, .reapply { color: var(--primary); white-space: normal; text-align: left; }
-.check-progress { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.check-progress { display: flex; align-items: center; gap: 7px; font-size: 12px; max-width: 100%; }
+.check-progress span { min-width: 0; white-space: normal; }
+.check-progress time { font-variant-numeric: tabular-nums; }
+.check-progress :is(svg, button, time) { flex: none; }
+.check-progress:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100vw - 12px);
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--popover-foreground);
+  background: var(--popover);
+}
 .check-progress svg { width: 13px; height: 13px; animation: checking 1.5s linear infinite; }
 @keyframes checking { to { transform: rotate(360deg); } }
 .check-progress button { color: var(--foreground); border: 1px solid var(--border); }
@@ -238,6 +252,7 @@ footer .result-summary, .reapply { color: var(--primary); white-space: normal; t
 .check-summary { bottom: 34px; right: 6px; width: 360px; max-height: calc(100% - 40px); }
 .check-summary summary, .check-summary p { font-size: 12px; margin-top: 6px; }
 .check-summary small { display: block; margin-left: 14px; }
+.more-references { margin-left: 5px; font-size: 12px; color: var(--primary); }
 .filters { right: clamp(6px, 100% - 354px, 160px); top: 41px; width: 348px; max-height: calc(100% - 48px); }
 .choices { display: flex; flex-wrap: wrap; gap: 3px; margin: 5px 0 10px; }
 .usage-filters { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 5px; }

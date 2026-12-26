@@ -129,7 +129,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     if (busy) return
     const targets = scope === 'all' ? assets : scope === 'selected' ? selected : target ? [target] : []
     if (scope === 'current' && target && !selection.has(target.path)) setSelection(new Set([target.path]))
-    void usage.start(scope, targets.map(file => file.path), partial, [...byPath.keys()])
+    void usage.start(scope, targets.map(file => file.path), partial, scope === 'all' ? undefined : [...byPath.keys()])
   }
   function jump(id: string, box: string) {
     opening.current?.abort()

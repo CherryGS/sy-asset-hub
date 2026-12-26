@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Database as DatabaseIcon, FileText, LoaderCircle, X } from 'lucide-react'
 import type { Asset, BlockLocation, Database } from './assets'
 import { date, excerptText } from './format'
@@ -7,11 +7,68 @@ import type { Observation, UsageScope, UsageSnapshot } from './usage'
 
 type StatusProps = { state: UsageSnapshot; cancel: () => void }
 
+function Elapsed({ started }: { started: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const seconds = Math.max(0, Math.floor((now - started) / 1000))
+  return <time title="已用时间" aria-live="off">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</time>
+}
+
+function progressText({ progress, scope, status }: UsageSnapshot) {
+  if (status === 'canceling') return '正在取消…'
+  if (!progress || !scope) return '正在查询…'
+  const { phase, count } = progress
+  if (phase === 'inventory') return count ? '清点目录 · 已发现 ' + count + ' 个文件' : '正在清点资源目录…'
+  if (phase === 'notebooks') return '正在读取笔记本列表…'
+  return scopeNames[scope] + ' · 核对引用' + (scope === 'current' ? '' : '（' + count + ' 个文件）')
+}
+
 export function CheckProgress({ state, cancel }: StatusProps) {
   const stopping = state.status === 'canceling'
-  return <div className="check-progress" role="status">
+  const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = panel.current
+    const footer = node?.closest('footer')
+    if (!node?.showPopover || !footer || state.progress?.phase !== 'lookup') return
+    // SiYuan displays a blocking progress scrim during findAssetReferences.
+    // Keep only our own cancel control reachable without modifying host dialogs.
+    const doc = node.ownerDocument
+    const view = doc.defaultView!
+    const reset = () => {
+      if (!node.hasAttribute('popover')) return
+      if (node.matches(':popover-open')) node.hidePopover()
+      node.removeAttribute('popover')
+      node.style.removeProperty('right')
+      node.style.removeProperty('bottom')
+    }
+    const sync = () => {
+      const rect = footer.getBoundingClientRect()
+      if (!rect.width || !rect.height || !doc.querySelector('#progress .b3-dialog__scrim--progress')) return reset()
+      node.style.right = Math.max(6, view.innerWidth - rect.right + 6) + 'px'
+      node.style.bottom = Math.max(6, view.innerHeight - rect.bottom) + 'px'
+      if (!node.matches(':popover-open')) {
+        node.popover = 'manual'
+        try { node.showPopover() } catch { reset() }
+      }
+    }
+    const dialogs = new MutationObserver(sync)
+    const bounds = new ResizeObserver(sync)
+    dialogs.observe(doc.body, { childList: true })
+    bounds.observe(footer)
+    sync()
+    return () => {
+      dialogs.disconnect()
+      bounds.disconnect()
+      reset()
+    }
+  }, [state.progress?.phase])
+  return <div ref={panel} className="check-progress" role="status">
     <LoaderCircle />
-    <span>{stopping ? '正在取消…' : '正在查询' + (state.scope ? scopeNames[state.scope] : '') + '…'}</span>
+    <span>{progressText(state)}</span>
+    {state.progress && <Elapsed started={state.progress.started} />}
     <button disabled={stopping} onClick={cancel}>取消</button>
   </div>
 }
@@ -33,27 +90,53 @@ export function CheckMenu({ state, current, size, total, partial, start, cancel 
   </div>
 }
 
-export function CheckSummary({ state, close }: { state: UsageSnapshot; close: () => void }) {
-  const observations = state.paths.map(path => state.latest.get(path)).filter((o): o is Observation => !!o && !o.historical)
-  const complete = observations.filter(item => item.complete).length
-  const excluded = new Set(observations.flatMap(item => item.excluded))
+function summarize(state: UsageSnapshot) {
+  let complete = 0
+  const excluded = new Set<string>()
   const reasons = new Map<string, string[]>()
-  for (const item of observations) {
+  for (const path of state.paths) {
+    const item = state.latest.get(path)
+    if (!item || item.historical) continue
+    if (item.complete) complete++
+    for (const book of item.excluded) excluded.add(book)
     for (const reason of item.issues) {
       const list = reasons.get(reason) ?? []
       list.push(item.path)
       reasons.set(reason, list)
     }
   }
+  return { complete, excluded, reasons }
+}
+
+// Closed native details still mount children. Defer the work until expansion.
+export function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {open && children}
+  </details>
+}
+
+export function ReferenceRows<T>({ items, children }: { items: T[]; children: (item: T, index: number) => ReactNode }) {
+  const [limit, setLimit] = useState(50)
+  return <>
+    {items.slice(0, limit).map(children)}
+    {limit < items.length && <button className="more-references" onClick={() => setLimit(limit + 50)}>
+      显示更多（剩余 {items.length - limit} 个）
+    </button>}
+  </>
+}
+
+export function CheckSummary({ state, close }: { state: UsageSnapshot; close: () => void }) {
+  const { complete, excluded, reasons } = useMemo(() => summarize(state), [state])
   return <div className="popup check-summary" role="dialog" aria-label="查询详情">
     <header>查询详情<button aria-label="关闭详情" onClick={close}><X /></button></header>
     <strong>{state.scope && scopeNames[state.scope]} · {state.status === 'canceled' ? '已取消' : '查询结束'}</strong>
     <p>{date(state.time)} · {complete} 个已查全，{state.paths.length - complete} 个未查全</p>
     {state.issues.filter(reason => !reasons.has(reason)).map(reason => <p key={reason}>{reason}</p>)}
-    {[...reasons].map(([reason, paths]) => <details key={reason}>
-      <summary>{reason}（{paths.length}）</summary>
-      {paths.map(path => <small key={path}>{path}</small>)}
-    </details>)}
+    {[...reasons].map(([reason, paths]) => <Disclosure key={reason} summary={reason + '（' + paths.length + '）'}>
+      <ReferenceRows items={paths}>{path => <small key={path}>{path}</small>}</ReferenceRows>
+    </Disclosure>)}
     {!!excluded.size && <p>未纳入的加密笔记本　{[...excluded].join('、')}</p>}
     {state.memoryOnly && <p>本次记录仅在内存中保留。</p>}
     <p>依据查询时已保存的正文、题头图和数据库。查询期间的编辑可能尚未反映。</p>
@@ -86,14 +169,14 @@ export function DocumentLinks({ name, path, closed, disabled, links, open }: {
   </>
   return <>
     {multiple && <div className="reference-row">{heading}</div>}
-    {links.map(({ kind, target, excerpt }, i) =>
+    <ReferenceRows items={links}>{({ kind, target, excerpt }, i) =>
       <button key={i} className={multiple ? 'reference-hit' : 'reference-row'}
         title={[path, name, kind, excerpt, target].filter(Boolean).join('\n')}
         disabled={!target || disabled} onClick={() => open(target)}>
         {multiple ? <><small>{i + 1}</small><span>{excerpt || kind}</span>
           {excerpt && kind !== '正文' && kind !== '线索' && <small>{kind}</small>}</> : heading}
         <ArrowUpRight />
-      </button>)}
+      </button>}</ReferenceRows>
   </>
 }
 
@@ -141,29 +224,29 @@ export function Findings({ context, file, observation }: {
         ? '查询时未发现直接引用。快速线索中有关联记录，可切换核对或重新查询。'
         : '此次查询在普通笔记本和数据库中未找到直接引用。'}
     </p>}
-    {[...groups].map(([id, matches]) => {
+    <ReferenceRows items={[...groups]}>{([id, matches]) => {
       const excerpts = new Map(file.documents.get(id)?.flatMap(hint =>
         'excerpt' in hint ? [[hint.block_id, excerptText(hint)] as const] : []))
       const links = matches.map(note => ({
         target: note.blockID || note.rootID, kind: note.type === 'title-image' ? '题头图' : '正文', excerpt: excerpts.get(note.blockID),
       }))
       return <Targets key={id} context={context} owner={matches[0]} links={links} />
-    })}
-    {values.map(value => {
+    }}</ReferenceRows>
+    <ReferenceRows items={values}>{value => {
       const db = context.databases.get(value.avID)
       const field = db?.values.find(cell => cell.id.endsWith('/' + value.valueID))?.field
       const detail = (field ? '字段 · ' + field : '单元格') + (values.length > 1 ? ' · ' + value.valueID.slice(-7) : '')
       return <Fragment key={value.avID + '/' + value.valueID}>
         <DatabaseRow name={db?.name || value.avID} detail={detail} title={value.avID + '\n' + value.valueID} />
         {!value.owners.length && <p>暂无已知嵌入位置</p>}
-        {value.owners.map(owner => {
+        <ReferenceRows items={value.owners}>{owner => {
           const blocks = db?.embeddings.filter(x => x.root_id === owner.rootID && x.box === owner.notebook)
           const links = blocks?.length ? blocks.map(block => ({ target: block.block_id, kind: '嵌入位置' }))
             : [{ target: owner.rootID, kind: '嵌入文档' }]
-          return <Targets key={owner.rootID} context={context} owner={owner} links={links} />
-        })}
+          return <Targets key={owner.notebook + '/' + owner.rootID} context={context} owner={owner} links={links} />
+        }}</ReferenceRows>
       </Fragment>
-    })}
+    }}</ReferenceRows>
     {values.some(value => value.owners.length) && <p>嵌入位置不重复计数，视图可能隐藏该字段。</p>}
   </>
 }

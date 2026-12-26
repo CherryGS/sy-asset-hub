@@ -35,3 +35,12 @@ it('offers reapplication only when associations affect the displayed groups or o
   }
   expect(listChanged(groups(files, 'folder', ''), groups([...files].reverse(), 'folder', ''))).toBe(true)
 })
+
+it('reuses existing files when restored results add no new document associations', () => {
+  const checked = new Map([[path, observation]])
+  expect(forBrowsing(files, checked, new Map())[0]).toBe(files[0])
+  checked.set(path, result)
+  const projected = forBrowsing(files, checked, new Map())
+  expect(forBrowsing(projected, checked, new Map())[0]).toBe(projected[0])
+  expect(files[0].documents.size).toBe(0)
+})
