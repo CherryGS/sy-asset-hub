@@ -61,7 +61,7 @@ async function connect(signal: AbortSignal, lost: AbortController, expected?: st
     const files = await desktopFiles(fs, root, backup, signal, check)
     check()
     negotiating = false
-    return { ...files, origin, root, check }
+    return { ...files, origin, root, check, shell: () => load('electron').shell }
   }
   let stop: () => void
   const timeout = new Promise<never>((_, reject) => {

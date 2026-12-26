@@ -5,6 +5,8 @@ import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
 import { checkDuplicates } from './duplicateCheck'
 import type { DuplicateReport } from './duplicates'
+import { history, readReport, prepareRebuild, openBatch, canOpenBatch, type History } from './migrationHistory'
+import type { Batch } from './migrationEvidence'
 import type { MigrationScope } from './migrationRules'
 import { executeMigration, previewMigration, type Review, type Report } from './migration'
 
@@ -49,12 +51,25 @@ export type UsageSnapshot = {
   notebooks: ReadonlyMap<string, Notebook>
 }
 
+type ReportActions = {
+  desktop?: boolean
+  busy?: string
+  publishing?: boolean
+  warning?: string
+  viewer?: { batch: Batch; text: string }
+  confirm?: { batch: Batch; publish: Awaited<ReturnType<typeof prepareRebuild>>['publish'] }
+}
+export type Records = ReportActions & (
+  | { phase: 'report'; review: Review; report: Report }
+  | { phase: 'history'; history: History }
+)
+
 export type Migration =
+  | Records
   | { phase: 'preview'; message: string; started: number }
   | { phase: 'error'; message: string }
   | { phase: 'review'; review: Review }
   | { phase: 'running'; review: Review; message: string; started: number; stopping: boolean }
-  | { phase: 'report'; review: Review; report: Report }
 
 async function post(route: string, signal: AbortSignal, body: object = {}) {
   signal.throwIfAborted()
@@ -385,7 +400,56 @@ export class UsageService {
     const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal, cleanup)
     if (this.lifetime.signal.aborted) return
     if (report.touched.size) this.invalidate(report.touched)
-    this.update({ migration: { phase: 'report', review, report } })
+    const batch = { workspace: review.workspace, id: review.backup.split('/').at(-1)! }
+    const desktop = report.publication?.available && await canOpenBatch(batch, this.lifetime.signal).catch(() => false)
+    if (!this.lifetime.signal.aborted) this.update({ migration: { phase: 'report', review, report, desktop } })
+  }
+
+  async migrationHistory() {
+    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
+    const task = this.migrating = new AbortController()
+    this.update({ migration: { phase: 'history', history: { entries: [], skipped: 0 }, busy: '读取迁移历史…' } })
+    try {
+      const records = await history(task.signal)
+      const first = records.entries[0]
+      const desktop = first && await canOpenBatch(first, task.signal).catch(() => false)
+      if (!task.signal.aborted) this.update({ migration: { phase: 'history', history: records, desktop } })
+    } catch {
+      if (!task.signal.aborted) this.update({ migration: { phase: 'error', message: '无法读取迁移历史，请检查内核和备份目录。' } })
+    }
+  }
+
+  async reportAction(state: Records, batch: Batch, action: 'read' | 'folder' | 'rebuild' | 'confirm' | 'back') {
+    if (this.snapshot.migration !== state || state.busy || this.lifetime.signal.aborted) return
+    const next: Records = { ...state, warning: undefined, viewer: undefined, confirm: undefined }
+    if (action === 'back') return this.update({ migration: next })
+    const rebuilding = action === 'rebuild' || action === 'confirm'
+    if (rebuilding && (state.phase !== 'history' || !state.history.entries.some(row => row === batch && !row.available))) return
+    const busy = rebuilding ? '读取迁移记录…' : action === 'read' ? '读取报告…' : '打开目录…'
+    const task = this.migrating = new AbortController()
+    const { signal } = task
+    this.update({ migration: { ...next, busy } })
+    try {
+      if (action === 'read') next.viewer = { batch, text: await readReport(batch, signal) }
+      else if (action === 'folder') await openBatch(batch, signal)
+      else if (next.phase === 'history') {
+        const draft = action === 'confirm' && state.confirm?.batch === batch
+          ? { complete: true, publish: state.confirm.publish } : await prepareRebuild(batch, signal)
+        signal.throwIfAborted()
+        if (!draft.complete) next.confirm = { batch, publish: draft.publish }
+        else {
+          this.update({ migration: { ...next, busy: '保存迁移报告…', publishing: true } })
+          const result = await draft.publish(signal)
+          next.warning = result.warning
+          if (result.available) next.history = { ...next.history,
+            entries: next.history.entries.map(entry => entry === batch ? { ...entry, available: true } : entry) }
+        }
+      }
+      if (!signal.aborted) this.update({ migration: next })
+    } catch {
+      if (!signal.aborted) this.update({ migration: { ...next, desktop: action === 'folder' ? false : next.desktop,
+        warning: action === 'folder' ? '无法打开目录，请复制路径。' : '无法读取记录或路径已变化，请重新打开迁移历史。' } })
+    }
   }
 
   private invalidate(paths: Set<string>) {
@@ -406,8 +470,9 @@ export class UsageService {
   }
 
   closeMigration = () => {
-    this.migrating?.abort()
     const migration = this.snapshot.migration
+    if (migration?.phase === 'history' && migration.publishing) return
+    this.migrating?.abort()
     if (migration?.phase === 'running') this.update({ migration: { ...migration, stopping: true } })
     else {
       this.migrating = undefined

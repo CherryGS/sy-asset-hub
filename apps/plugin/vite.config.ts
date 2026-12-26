@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -20,5 +21,8 @@ export default defineConfig({
     },
   },
   // SiYuan evaluates the bundle in a renderer without a guaranteed Node global.
-  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+    __PLUGIN_VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./public/plugin.json', import.meta.url), 'utf8')).version),
+  },
 })

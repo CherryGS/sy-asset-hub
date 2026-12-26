@@ -23,9 +23,12 @@ it('resets recursion, leaves unrelated dialogs alone, and ignores unavailable or
   vi.stubGlobal('localStorage', { getItem: () => null })
   const checkbox = { checked: false, setAttribute: vi.fn() }
   const button = { onclick: vi.fn(), style: {} }
-  vi.stubGlobal('document', { createElement: (type: string) => type === 'input' ? checkbox : button })
+  const history = { ...button }
+  const buttons = [button, history]
+  vi.stubGlobal('document', { createElement: (type: string) => type === 'input' ? checkbox : buttons.shift() })
   const usage = new UsageService()
   const preview = vi.spyOn(usage, 'previewMigration').mockResolvedValue()
+  const records = vi.spyOn(usage, 'migrationHistory').mockResolvedValue()
   const open = vi.fn(async () => true)
   let alive = true
   migrationSetting(usage, open, () => alive, Setting, vi.fn())
@@ -35,6 +38,8 @@ it('resets recursion, leaves unrelated dialogs alone, and ignores unavailable or
   await button.onclick()
   expect(preview.mock.calls).toEqual([['root'], ['recursive'], ['root']])
   expect(parent.destroy).toHaveBeenCalledTimes(3)
+  await history.onclick()
+  expect(records).toHaveBeenCalledOnce()
   expect(unrelated.destroy).not.toHaveBeenCalled()
   expect(hidden.destroy).not.toHaveBeenCalled()
   open.mockResolvedValueOnce(false)
@@ -43,6 +48,6 @@ it('resets recursion, leaves unrelated dialogs alone, and ignores unavailable or
   alive = false
   await opening
   expect(preview).toHaveBeenCalledTimes(3)
-  expect(parent.destroy).toHaveBeenCalledTimes(3)
+  expect(parent.destroy).toHaveBeenCalledTimes(4)
   usage.dispose()
 })

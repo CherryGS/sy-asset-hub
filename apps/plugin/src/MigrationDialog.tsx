@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { CopyField } from './CopyField'
 import { Elapsed, ProgressPanel } from './Lookup'
 import { bytes } from './format'
 import { defaults, eligible, selection } from './migrationRules'
 import { folderGroupSize, groupSize, type Report, type Review } from './migration'
-import type { Migration, UsageService } from './usage'
+import { location, type Batch } from './migrationEvidence'
+import type { Migration, Records, UsageService } from './usage'
 
 const nested = ({ path }: { path: string }) => path.split('/').length > 2
 
@@ -109,24 +111,102 @@ function Results({ review, report }: { review: Review; report: Report }) {
         </div>
       </div>)}
     </div>
-    <Backup review={review} />
+    {report.publication ? <Backup review={review} /> : <p>未能确认恢复清单，未生成报告。</p>}
     {report.historyPath && <p>思源历史记录 {report.historyPath}</p>}
+  </>
+}
+
+type Panel = { state: Records; usage: UsageService }
+
+function Paths({ state, usage, batch, available }: Panel & { batch: Batch; available: boolean }) {
+  const folder = location(batch)
+  const path = folder + '/report.md'
+  return <>
+    <code>{available ? path : folder}</code>
+    <div className="migration-actions">
+      {available ? <>
+        <button onClick={() => void usage.reportAction(state, batch, 'read')}>查看报告</button>
+        <CopyField value={path} label="报告路径" caption="复制报告路径" />
+      </> : <button onClick={() => void usage.reportAction(state, batch, 'rebuild')}>重建报告</button>}
+      {state.desktop ? <button onClick={() => void usage.reportAction(state, batch, 'folder')}>打开备份目录</button>
+        : <CopyField value={folder} label="目录路径" caption="复制目录路径" />}
+    </div>
+  </>
+}
+
+function Reports({ state, usage }: Panel) {
+  if (state.busy) return <p role="status">{state.busy}</p>
+  if (state.viewer) {
+    const { batch, text } = state.viewer
+    return <>
+      <div className="migration-actions">
+        <strong>迁移报告 · 纯文本</strong>
+        <CopyField value={location(batch) + '/report.md'} label="报告路径" caption="复制报告路径" />
+        <button onClick={() => void usage.reportAction(state, batch, 'back')}>返回</button>
+      </div>
+      <code>{location(batch) + '/report.md'}</code>
+      <pre tabIndex={0}>{text}</pre>
+    </>
+  }
+  if (state.confirm) {
+    const { batch } = state.confirm
+    return <>
+      <strong>迁移记录不完整</strong>
+      <code>{location(batch)}</code>
+      <p>请确认所有设备上此批次的迁移都已停止。重建只保存当前快照，后续进展不会更新到报告。</p>
+      <div className="migration-actions">
+        <button onClick={() => void usage.reportAction(state, batch, 'back')}>返回</button>
+        <button className="confirm" onClick={() => void usage.reportAction(state, batch, 'confirm')}>确认重建</button>
+      </div>
+    </>
+  }
+  const hint = <small>报告含真实文件名和路径，分享前请检查。{!state.desktop && '路径位于内核设备，远程客户端可能无法直接访问。'}</small>
+  if (state.phase === 'report') {
+    const { review, report } = state
+    const batch = { workspace: review.workspace, id: review.backup.split('/').at(-1)! }
+    return <>
+      <Results review={review} report={report} />
+      {report.publication?.available && <>
+        {hint}
+        <Paths batch={batch} state={state} usage={usage} available />
+      </>}
+      {report.publication?.warning && <p role="alert">{report.publication.warning} 请在插件设置的「迁移历史」中核对。</p>}
+      {state.warning && <p role="alert">{state.warning}</p>}
+    </>
+  }
+  const { entries, skipped } = state.history
+  return <>
+    {state.warning && <p role="alert">{state.warning}</p>}
+    {skipped > 0 && <p role="alert">已跳过 {skipped} 个无法确认的条目。</p>}
+    {!entries.length ? <p>{skipped ? '没有可用的迁移记录。' : '暂无迁移记录。'}</p> : <>
+      {hint}
+      <div className="migration-history">
+        {entries.map(entry => <section key={entry.id}>
+          <strong>{entry.time == null ? '时间未知' : new Date(entry.time).toLocaleString()} · 计划 {entry.count} 项
+            {' · '}{entry.bytes == null ? '大小未知' : bytes(entry.bytes)} · {entry.available ? '已有报告' : '无报告'}</strong>
+          <Paths batch={entry} available={entry.available} state={state} usage={usage} />
+        </section>)}
+      </div>
+    </>}
   </>
 }
 
 export function MigrationDialog({ state, usage }: { state: Migration; usage: UsageService }) {
   const panel = useRef<HTMLDivElement>(null)
   const running = state.phase === 'running'
-  useLayoutEffect(() => { panel.current?.focus() }, [state.phase])
+  const records = state.phase === 'history' || state.phase === 'report' ? state : undefined
+  const locked = running || records?.publishing
+  const title = state.phase === 'history' ? '迁移历史' : '迁移旧附件'
+  useLayoutEffect(() => { panel.current?.focus() }, [state.phase, records?.viewer, records?.confirm])
   return <div className="migration-layer">
-    <div className="popup migration" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="迁移旧附件"
+    <div className="popup migration" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
       onKeyDown={event => {
-        if (!running && event.key === 'Escape') usage.closeMigration()
+        if (!locked && event.key === 'Escape') usage.closeMigration()
       }}>
-      <header>迁移旧附件{!running && <button aria-label="关闭迁移" onClick={usage.closeMigration}><X /></button>}</header>
+      <header>{title}{!locked && <button aria-label="关闭迁移" onClick={usage.closeMigration}><X /></button>}</header>
       {state.phase === 'review' && <Choose review={state.review} usage={usage} />}
       {state.phase === 'error' && <p role="alert">{state.message}</p>}
-      {state.phase === 'report' && <Results review={state.review} report={state.report} />}
+      {records && <Reports usage={usage} state={records} />}
       {(running || state.phase === 'preview') && <ProgressPanel active>
         <span>{running && state.stopping ? '正在停止，等待已提交的操作返回…' : state.message}</span>
         <Elapsed started={state.started} />

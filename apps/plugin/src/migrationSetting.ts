@@ -24,6 +24,10 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
   preview.className = 'b3-button'
   preview.style.maxWidth = '100px'
   preview.textContent = '迁移全部'
+  const history = document.createElement('button')
+  history.type = 'button'
+  history.className = 'b3-button b3-button--outline'
+  history.textContent = '迁移历史'
   const setting = new Setting({ width: '520px', height: 'auto', destroyCallback: () => { recursive.checked = false } })
   setting.addItem({
     title: '按月迁移旧附件', description: '按文件名末尾的思源 ID 归档到 <code>assets/年/月/</code>，保留文件名。',
@@ -36,10 +40,15 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
     title: '批量迁移', description: '不受列表筛选影响。预览后再确认迁移。',
     actionElement: preview,
   })
-  preview.onclick = async () => {
+  setting.addItem({
+    title: '迁移记录', description: '查看本地备份和执行报告。', actionElement: history,
+  })
+  preview.onclick = () => launch(false)
+  history.onclick = () => launch(true)
+  async function launch(records: boolean) {
     if (!alive() || preview.disabled) return
     const scope = recursive.checked ? 'recursive' : 'root'
-    preview.disabled = true
+    history.disabled = preview.disabled = true
     try {
       if (!await open()) throw new Error()
       if (!alive()) return
@@ -47,11 +56,12 @@ export function migrationSetting(usage: UsageService, open: () => Promise<boolea
       closeMarketplaceParent()
       const state = usage.getSnapshot()
       if (checking(state) || state.migration) showMessage('请先完成当前资源检查或关闭已有迁移窗口')
+      else if (records) void usage.migrationHistory()
       else void usage.previewMigration(scope)
     } catch {
       if (alive()) showMessage('无法打开资源管理页签，请稍后重试')
     } finally {
-      preview.disabled = false
+      history.disabled = preview.disabled = false
     }
   }
   return setting

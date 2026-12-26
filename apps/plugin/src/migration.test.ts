@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { executeMigration, previewMigration } from './migration'
+import { history, openBatch, prepareRebuild, readReport } from './migrationHistory'
 import { defaults, propose, selection } from './migrationRules'
 import { UsageService } from './usage'
 
@@ -102,7 +103,7 @@ function host() {
         if (files.has(path)) throw new Error('overwritten')
         mutations.push(path)
         files.set(path, await (form!.get('file') as Blob).text())
-        config.afterRecord(JSON.parse(files.get(path)!).phase)
+        if (path.endsWith('.json')) config.afterRecord(JSON.parse(files.get(path)!).phase)
         return ok(null)
       }
       case 'workspaceCopyFiles': {
@@ -161,6 +162,196 @@ async function batch(count: number) {
   return { ...state, paths, review }
 }
 afterEach(() => vi.unstubAllGlobals())
+
+describe('local migration reports', () => {
+  const signal = abort().signal
+
+  async function fixture() {
+    const state = host()
+    const review = await previewMigration(signal)
+    const id = review.backup.split('/').at(-1)!
+    const entry = { workspace: review.workspace, id }
+    const report = review.backup + '/report.md'
+    const manifest = review.backup + '/manifest.json'
+    const progress = review.backup + '/progress/'
+    const run = () => executeMigration(review, selected, signal)
+    return { ...state, run, review, entry, report, manifest, progress }
+  }
+
+  it('publishes confirmed snapshots and lists history without reading progress', async () => {
+    const { run, entry, files, reads, report, manifest, progress } = await fixture()
+    expect(await history(signal)).toEqual({ entries: [], skipped: 0 })
+    expect((await run()).publication).toEqual({ available: true })
+    expect(JSON.parse(files.get(manifest)!).environment).toMatchObject({
+      plugin: expect.stringMatching(/^\d+\./), kernel: '3.9.1', read: 'api', scope: 'root', cleanup: false,
+    })
+    expect(JSON.parse(files.get(progress + '00000001.json')!).rows[0].status).toBe('stopped')
+    const text = await readReport(entry, signal)
+    expect(text).toBe(files.get(report))
+    for (const fact of ['自动生成', '已迁移并备份 1 / 1', '改写前内容比对 · 通过', '备份前内容比对 · 通过',
+      '改写后引用复核 · 通过', 'Z:/workspace/history/fixture', 'Z:/workspace' + source, '直接引用 4', 'UTC']) expect(text).toContain(fact)
+    expect(text).not.toContain('冲突')
+    expect(text).not.toContain('?page=')
+    reads.length = 0
+    expect(await history(signal)).toMatchObject({ entries: [{ ...entry, count: 1, bytes: 3, available: true }] })
+    expect(reads.some(read => read.includes('progress'))).toBe(false)
+    await expect(prepareRebuild(entry, signal)).rejects.toThrow()
+    await expect(openBatch(entry, signal)).rejects.toThrow()
+  })
+
+  it.each(['copy', 'reply', 'stop', 'end'])('reports available diagnostics for %s', async problem => {
+    const { config, files, review, report, entry } = await fixture()
+    const stop = abort()
+    config.wrongCopy = problem === 'copy'
+    config.lostReply = problem === 'reply'
+    if (problem === 'stop') config.afterApply = () => stop.abort()
+    if (problem === 'end') config.afterRecord = phase => { if (phase === 'end') throw new Error('private-token') }
+    const result = await executeMigration(review, selected, stop.signal, undefined, signal)
+    if (problem === 'end') {
+      expect(result.publication?.available).toBe(false)
+      expect(files.has(report)).toBe(false)
+      expect((await prepareRebuild(entry, signal)).complete).toBe(true)
+    } else {
+      const text = files.get(report)!
+      expect(text).toContain(problem === 'copy' ? '改写前内容比对 · 内容不符'
+        : problem === 'reply' ? '改写响应 · 结果未知' : '已记录停止请求')
+      expect(text).not.toContain('lost')
+    }
+  })
+
+  it.each(['occupied', 'temp', 'final', 'race', 'unload'])('keeps migration results on report %s', async problem => {
+    const { config, files, review, report, mutations } = await fixture()
+    const lifetime = abort()
+    if (problem === 'occupied') config.afterRecord = phase => { if (phase === 'end') files.set(report, 'old') }
+    config.onRead = file => {
+      if (file.endsWith('.tmp')) {
+        if (problem === 'temp') files.set(file, 'corrupt')
+        if (problem === 'race') files.set(report, 'old')
+        if (problem === 'unload') lifetime.abort()
+      }
+      if (file === report && problem === 'final') files.set(file, 'corrupt')
+    }
+    const result = await executeMigration(review, selected, signal, undefined, lifetime.signal)
+    expect(result.rows[0].status).toBe('done')
+    expect(result.issue).toBeUndefined()
+    expect(result.publication?.available).toBe(false)
+    if (problem !== 'occupied') expect(result.publication?.warning).toContain('.tmp')
+    if (problem === 'race' || problem === 'occupied') expect(files.get(report)).toBe('old')
+    if (problem !== 'final') expect(mutations).not.toContain(report)
+  })
+
+  it('rejects changed listings, foreign workspaces, unsafe aliases, links and traversal', async () => {
+    const { run, files, report, manifest, entry, links, progress, mutations, config } = await fixture()
+    await run()
+    files.delete(report)
+    mutations.length = 0
+    const draft = await prepareRebuild(entry, signal)
+    files.set(progress + '00000007.json', '{}')
+    expect((await draft.publish(signal)).available).toBe(false)
+    const original = files.get(manifest)!
+    files.set(manifest, original.replace('Z:/workspace', 'C:/foreign'))
+    expect(await history(signal)).toEqual({ entries: [], skipped: 1 })
+    files.set(manifest, original)
+    links.add(manifest)
+    expect((await history(signal)).entries).toHaveLength(0)
+    links.clear()
+    files.set(report.replace('report.md', '%72eport.md'), 'unsafe')
+    await expect(prepareRebuild(entry, signal)).rejects.toThrow()
+    await expect(readReport({ ...entry, id: '../outside' }, signal)).rejects.toThrow()
+    config.workspaceDir = 'Z:/other'
+    await expect(readReport(entry, signal)).rejects.toThrow()
+    expect(mutations).toEqual([])
+  })
+
+  it('handles legacy daily paths, globally ordered pages and grouped results without replay', async () => {
+    const { run, files, report, manifest, entry, progress, mutations } = await fixture()
+    await run()
+    files.delete(report)
+    const plan = JSON.parse(files.get(manifest)!)
+    delete plan.environment
+    plan.mappings[0].target = destination.replace('/02/', '/02/29/')
+    files.set(manifest, JSON.stringify(plan))
+    for (const [key, value] of files) {
+      if (!key.startsWith(progress) || !/^\d{8}\.json$/.test(key.slice(progress.length))) continue
+      const data = JSON.parse(value)
+      delete data.checks
+      for (const row of data.rows ?? []) delete row.checks
+      if (data.result) {
+        delete data.result.checks
+        data.results = [data.result]
+        delete data.result
+      }
+      files.delete(key)
+      files.set(progress + (key.endsWith('1.json') ? '0002/' : '0001/') + key.slice(-13), JSON.stringify(data))
+    }
+    const before = new Map(files)
+    mutations.length = 0
+    const draft = await prepareRebuild(entry, signal)
+    expect(draft.complete).toBe(true)
+    expect(await draft.publish(signal)).toEqual({ available: true })
+    const text = files.get(report)!
+    expect(text).toContain('历史重建快照')
+    expect(text).toContain('按日目录')
+    expect(text).toContain('已迁移并备份 1 / 1')
+    expect(text.indexOf('0002/00000001')).toBeLessThan(text.indexOf('0001/00000002'))
+    expect(mutations).toHaveLength(2)
+    for (const [path, value] of before) expect(files.get(path)).toBe(value)
+  })
+
+  it('shows the last confirmed checks, warns before rebuilding and serializes publication', async () => {
+    const { run, files, report, progress, mutations, config } = await fixture()
+    await run()
+    files.delete(report)
+    for (const key of files.keys()) if (key.startsWith(progress) && !/[12]\.json$/.test(key)) files.delete(key)
+    mutations.length = 0
+    const usage = new UsageService()
+    await usage.migrationHistory()
+    const state = usage.getSnapshot().migration
+    if (state?.phase !== 'history') throw new Error()
+    const entry = state.history.entries[0]
+    await usage.reportAction(state, entry, 'rebuild')
+    const pending = usage.getSnapshot().migration
+    if (pending?.phase !== 'history' || !pending.confirm) throw new Error()
+    expect(mutations).toEqual([])
+    config.onRead = file => { if (file.endsWith('.tmp')) usage.closeMigration() }
+    const publish = usage.reportAction(pending, entry, 'confirm')
+    await usage.reportAction(pending, entry, 'confirm')
+    await usage.previewMigration()
+    await publish
+    expect(mutations).toHaveLength(2)
+    const text = files.get(report)!
+    expect(text).toContain('改写前内容比对 · 通过')
+    expect(text).toContain('准备记录不能证明已提交')
+    expect(text).not.toContain('改写后引用复核 · 通过')
+    const rebuilt = usage.getSnapshot().migration
+    if (rebuilt?.phase !== 'history') throw new Error()
+    expect(rebuilt.history.entries[0].available).toBe(true)
+    files.set(report, '<script>inert</script>')
+    await usage.reportAction(rebuilt, entry, 'read')
+    expect(usage.getSnapshot().migration).toMatchObject({ viewer: { text: '<script>inert</script>' } })
+    usage.dispose()
+  })
+
+  it('flags truncated, duplicate, conflicting and unsupported events without reporting arbitrary strings', async () => {
+    const { run, files, report, progress, entry } = await fixture()
+    await run()
+    files.delete(report)
+    files.set(progress + '00000001.json', '{')
+    files.set(progress + '0001/00000002.json', '{}')
+    files.set(progress + '00000003.json', JSON.stringify({ phase: 'unsafe secret' }))
+    const key = progress + '00000005.json'
+    const result = JSON.parse(files.get(key)!)
+    result.result.status = 'failed'
+    result.result.reason = 'unsafe secret'
+    files.set(key, JSON.stringify(result))
+    const draft = await prepareRebuild(entry, signal)
+    expect(draft.complete).toBe(false)
+    await draft.publish(signal)
+    const text = files.get(report)!
+    for (const item of ['截断', '重复', '冲突', '无法识别事件']) expect(text).toContain(item)
+    expect(text).not.toContain('unsafe secret')
+  })
+})
 
 describe('vacated folders', () => {
   const manual = '/data/assets/manual folder'
@@ -279,7 +470,7 @@ describe('vacated folders', () => {
       })
       expect(JSON.parse(files.get(mutations[i + 1])!)).toMatchObject({ phase: 'folder-result', folder })
     }
-    expect(JSON.parse(files.get(mutations.at(-1)!)!).cleanup).toEqual(report.cleanup)
+    expect(JSON.parse(files.get(mutations.filter(p => p.includes('/progress/')).at(-1)!)!).cleanup).toEqual(report.cleanup)
   })
 
   it('leaves folders in place without opt-in', async () => {
@@ -489,7 +680,7 @@ describe('monthly migration', () => {
     const review = await previewMigration(abort().signal)
     const messages: string[] = []
     const reads: string[] = []
-    config.onRead = () => { reads.push(messages.at(-1)!) }
+    config.onRead = file => { if (file.startsWith('/data/')) reads.push(messages.at(-1)!) }
     await executeMigration(review, new Set([path, 'assets/' + other]), abort().signal, message => {
       messages.push(message)
       if (message.startsWith('核对副本路径')) expect(mutations).not.toContain('dry')
@@ -513,7 +704,7 @@ describe('monthly migration', () => {
     expect(files.get(source)).toBe('ABC')
     expect(mutations.includes('dry')).toBe(when !== 'size')
     expect(mutations.includes('apply')).toBe(when === 'before backup')
-    expect(reads.filter(call => call.includes('getFile'))).toHaveLength(when === 'size' ? 0 : when === 'before rewrite' ? 2 : 4)
+    expect(reads.filter(call => call.includes('getFile:/data/'))).toHaveLength(when === 'size' ? 0 : when === 'before rewrite' ? 2 : 4)
   })
 
   it.each([{ created: 1001 }, { updated: 1001 }, { downloaded: false }, { size: 2 }])(
@@ -569,7 +760,7 @@ describe('monthly migration', () => {
     expect(mutations[0]).toBe(review.backup + '/manifest.json')
     expect(JSON.parse(files.get(mutations[0])!).mappings[0]).toMatchObject({ source, target: destination, backup: original })
     expect(mutations.filter(p => ['dry', 'apply', original].includes(p))).toEqual(['dry', 'apply', original])
-    expect(JSON.parse(files.get(mutations.at(-1)!)!)).toMatchObject({ phase: 'end', historyPath: 'history/fixture' })
+    expect(JSON.parse(files.get(mutations.filter(p => p.includes('/progress/')).at(-1)!)!)).toMatchObject({ phase: 'end', historyPath: 'history/fixture' })
   })
 
   it('keeps all 114 backups and ordered group checkpoints without re-enumerating a growing flat directory', async () => {
@@ -600,7 +791,7 @@ describe('monthly migration', () => {
     expect(mutations.filter(value => value === 'apply')).toHaveLength(1)
     expect(streams.peak).toBeLessThanOrEqual(4)
     expect(streams.active).toBe(0)
-    const bodies = reads.filter(value => value.includes('/getFile:')).sort()
+    const bodies = reads.filter(value => value.includes('/getFile:/data/')).sort()
     expect(bodies).toEqual(mappings.flatMap(({ source, target }: { source: string; target: string }) =>
       Array(2).fill(['/api/file/getFile:' + source, '/api/file/getFile:' + target]).flat()).sort())
     // The serial run needed about 85 readDir requests per attachment.
@@ -694,8 +885,8 @@ describe('monthly migration', () => {
     }
     expect(report.rows.map(row => row.status)).toEqual(['failed', 'done', 'stopped', 'stopped'])
     expect(report.rows[0].reason).toContain('lost reply')
-    expect(JSON.parse(files.get(mutations.at(-2)!)!)).toMatchObject({ phase: 'backup-result', results: report.rows })
-    expect(JSON.parse(files.get(mutations.at(-1)!)!)).toMatchObject({ phase: 'end', rows: report.rows })
+    expect(JSON.parse(files.get(mutations.filter(p => p.includes('/progress/')).at(-2)!)!)).toMatchObject({ phase: 'backup-result', results: report.rows })
+    expect(JSON.parse(files.get(mutations.filter(p => p.includes('/progress/')).at(-1)!)!)).toMatchObject({ phase: 'end', rows: report.rows })
   })
 
   it('keeps manifest paths stable across skipped rows and rejects an occupied backup', async () => {
@@ -754,6 +945,22 @@ describe('monthly migration', () => {
     expect(report).toMatchObject({ historyPath: 'history/fixture', rows: [{ status: 'stopped' }] })
     expect(files.get(source)).toBe('ABC')
     expect(files.get(destination)).toBe('ABC')
+  })
+
+  it('identifies the unconfirmed record when a stop races its acknowledgement', async () => {
+    const { files, config, mutations } = host()
+    const stop = abort()
+    config.afterRecord = phase => {
+      if (phase === 'before-relink') {
+        stop.abort()
+        throw stop.signal.reason
+      }
+    }
+    const review = await previewMigration(abort().signal)
+    const result = await executeMigration(review, selected, stop.signal, undefined, abort().signal)
+    expect(result.publication?.available).toBe(true)
+    expect(mutations).not.toContain('apply')
+    expect(files.get(review.backup + '/report.md')).toContain('未能确认进度记录 `progress/00000002.json`')
   })
 
   it('retains pre-move recovery instructions on an interrupted final reply', async () => {

@@ -42,6 +42,14 @@ In `progress/`, a `before-backup` record lists the planned source paths in `path
 
 For folder cleanup, `before-folder` lists planned `source` and `backup` pairs in `folders`. The `folder-result` record lists statuses and warnings in `folders`. Single entries use `source` and `backup` directly before the move and `folder` in the result.
 
+### Migration reports
+
+After confirming the final record, Asset Hub attempts to save a Chinese UTF-8 Markdown report in `asset-hub-backups/<batch>/report.md`, including for stopped or failed runs. An error saving the report leaves the migration result unchanged. Choose **查看报告** to read it as plain text or **复制报告路径** to copy its path from the result or **迁移历史** in plugin settings. A verified local desktop can open the backup directory. On other clients, copy the directory path and use it on the kernel host.
+
+For a missing report, choose **重建报告** in history. Reconstruction uses the manifest and surviving progress records, including older daily layouts. Missing evidence stays unknown. Preparing a rewrite does not establish submission, and an intermediate `stopped` does not prove cancellation. For incomplete records, first verify the migration has stopped on every client. There is no cross-client lock. Later changes are absent from the snapshot. The plugin never replaces a report, reruns the migration or checks current assets during reconstruction.
+
+**Check paths and filenames before sharing.** Sharing is up to you. Asset Hub does not send the report to an assistant.
+
 ## Local installation
 
 Extract `package.zip` into `data/plugins/sy-asset-hub/` under the workspace. Check that `plugin.json` and `index.js` are directly inside that directory. Reload SiYuan and enable Asset Hub in plugin settings. The plugin targets the desktop app and desktop web interface.

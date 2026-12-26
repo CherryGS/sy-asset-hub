@@ -103,7 +103,7 @@ export function inspectFiles(signal: AbortSignal, local?: DesktopReads) {
     await inspect(path, 'folder')
     return (await directory(path, signal, local)).entries.length === 0
   }
-  return { inspect, enumerate, asset, vacant, empty, verify: (a: Identity, b: Identity) => verify(a, b, signal, local) }
+  return { inspect, list, enumerate, asset, vacant, empty, verify: (a: Identity, b: Identity) => verify(a, b, signal, local) }
 }
 
 export type Identity = { path: string; size: number; statUpdated: number; created: number }
@@ -135,9 +135,10 @@ async function verify(source: Identity, copy: Identity, signal: AbortSignal, loc
   }, signal)) throw new Error('副本与原件内容不符')
 }
 
+export const supportedKernel = '3.9.1'
 export async function workspace(signal: AbortSignal) {
   const { workspaceDir, siyuanVer } = await post('/api/system/getWorkspaceInfo', {}, signal)
-  if (siyuanVer !== '3.9.1') throw new Error('当前仅支持思源 3.9.1 的迁移接口')
+  if (siyuanVer !== supportedKernel) throw new Error('当前仅支持思源 3.9.1 的迁移接口')
   if (typeof workspaceDir !== 'string' || !workspaceDir.trim()) throw new Error('无法确认工作空间')
   return workspaceDir
 }
