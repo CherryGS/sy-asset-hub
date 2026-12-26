@@ -23,25 +23,50 @@ export async function locateBlock(id: string, notebook: string, signal: AbortSig
   return block?.box === notebook
 }
 
-export async function inventory(signal: AbortSignal) {
+export async function inventory(signal: AbortSignal, progress?: (files: FileInfo[]) => void, preferred?: string) {
   const files: FileInfo[] = []
+  let nextUpdate = 0
+  let reported = 0
   let partial = false
-  const queue = ['assets']
-  for (const folder of queue) {
+  async function read(folder: string) {
+    signal.throwIfAborted()
     try {
       const entries = await post('/api/file/readDir', { path: '/data/' + folder }, signal)
-      for (const entry of entries) {
-        if (entry.isSymlink || !safeSegment(entry.name)) {
+      if (!Array.isArray(entries)) throw new Error('Invalid directory')
+      return entries
+    } catch (error) {
+      if (signal.aborted || folder === 'assets') throw error
+      partial = true
+      return []
+    }
+  }
+  // Follow the preferred branch only through verified directory entries. This
+  // lets recent imports appear before large unrelated archives fill the queue.
+  const queue: string[] = []
+  let priority: string | undefined = 'assets'
+  for (let start = 0; priority || start < queue.length;) {
+    const batch: string[] = priority ? [priority] : queue.slice(start, start + 4)
+    if (!priority) start += batch.length
+    priority = undefined
+    const listings = await Promise.all(batch.map(read))
+    signal.throwIfAborted()
+    for (const [index, folder] of batch.entries()) {
+      for (const entry of listings[index]) {
+        if (!entry || entry.isSymlink || typeof entry.name !== 'string' || !safeSegment(entry.name)) {
           partial = true
           continue
         }
         const path = folder + '/' + entry.name
-        if (entry.isDir) queue.push(path)
-        else files.push({ path, updated: entry.updated ? entry.updated * 1000 : undefined })
+        if (!entry.isDir) files.push({ path, updated: entry.updated ? entry.updated * 1000 : undefined })
+        else if (preferred === path || preferred?.startsWith(path + '/')) priority = path
+        else queue.push(path)
       }
-    } catch (error) {
-      if (signal.aborted || folder === 'assets') throw error
-      partial = true
+    }
+    if (progress && (priority || start < queue.length) && files.length > reported &&
+        (Date.now() >= nextUpdate || batch[0] === preferred)) {
+      progress(files.slice())
+      reported = files.length
+      nextUpdate = Date.now() + 1500
     }
   }
   return { files, partial }
@@ -149,19 +174,6 @@ export async function metadata(file: FileInfo, signal: AbortSignal): Promise<Fil
   const stat = await post('/api/asset/statAsset', { path: file.path }, signal)
   if (!stat || !Number.isSafeInteger(stat.size) || stat.size < 0) return file
   return { ...file, size: stat.size, updated: file.updated || stat.updated, local: stat.downloaded !== false }
-}
-
-export async function withSizes(files: FileInfo[], signal: AbortSignal) {
-  const measured = [...files]
-  let next = 0
-  async function worker() {
-    while (!signal.aborted && next < Math.min(files.length, 256)) {
-      const i = next++
-      measured[i] = await metadata(files[i], signal).catch(() => files[i])
-    }
-  }
-  await Promise.all(Array.from({ length: 4 }, worker))
-  return measured
 }
 
 export const raster = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']

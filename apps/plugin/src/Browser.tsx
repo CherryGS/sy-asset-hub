@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
-import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Group, type Mode, type SortKey } from './assets'
+import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
-import { metadata } from './workspace'
+import type { SizeQueue } from './sizes'
+import { VirtualRows } from './VirtualRows'
+import type { Row } from './rows'
 import { openFile, openLocation } from './navigation'
 import { CheckMenu, CheckProgress, CheckSummary } from './Lookup'
 import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, summaryLabel } from './observations'
@@ -43,15 +45,16 @@ function readPane() {
 }
 
 export function Browser({ app, title, usage }: { app: App; title: string; usage: UsageService }) {
-  const { assets, message, indexMessage, loading, waiting, refresh, reload, databases, partial, indexedAt } = useWorkspace()
+  const { assets, sizes, measured, complete, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt } = useWorkspace()
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
   useEffect(() => {
     const request = new AbortController()
     void usage.refreshNotebooks(request.signal)
     return () => request.abort()
-  }, [usage, refresh])
+  }, [usage, sizes])
   const [applied, apply] = useState(state.latest)
   const busy = checking(state)
+  const summary = useMemo(() => !busy && state.scope ? summaryLabel(state) : '', [busy, state])
   const docs = useMemo(() => documentIndex(assets, databases), [assets, databases])
   const byDatabase = useMemo(() => new Map(databases?.map(db => [db.id, db])), [databases])
   const byPath = useMemo(() => new Map(assets.map(file => [file.path, file])), [assets])
@@ -69,6 +72,10 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   const [sort, setSort] = useState<SortKey>('updated')
   const [asc, setAsc] = useState(false)
   const [selection, setSelection] = useState(new Set<string>())
+  const sizeFilter = filters.unknownSize || !!(!sizeError && (filters.minimum || filters.maximum))
+  const pendingSizes = !complete && (sort === 'size' || sizeFilter)
+  const scan = pendingSizes || (!loading && assets.length <= 256)
+  useLayoutEffect(() => sizes.demand(selection, scan), [sizes, selection, scan])
   const [pane, setPane] = useState(readPane)
   const [narrow, setNarrow] = useState(false)
   const [overlay, setOverlay] = useState(false)
@@ -97,18 +104,23 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   const project = useMemo(() => (data: typeof applied) => {
     const candidates = hasUsageFilters(filters)
       ? assets.filter(file => matchesUsage(file, data.get(file.path), indexedAt, filters)) : assets
-    return results(forBrowsing(candidates, data, docs), search, filters, sort, asc, file => {
+    // Until all sizes settle, keep browsing with the other conditions. Treating
+    // pending reads as unknown would hide matches and discard selections.
+    const active = pendingSizes ? { ...filters, minimum: '', maximum: '', unknownSize: false } : filters
+    return results(forBrowsing(candidates, data, docs), search, active, sort, asc, file => {
       const checked = data.get(file.path)
       return outdatedZero(byPath.get(file.path)!, checked, indexedAt) ? undefined : knownCount(checked)
     })
-  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc])
+  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc, pendingSizes])
   const files = useMemo(() => project(applied), [project, applied])
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
-  const selected = orderedSelection(grouped, selection).map(file => ({
+  const selected = useMemo(() => orderedSelection(grouped, selection).map(file => ({
     ...byPath.get(file.path)!, detail: file.detail,
-  }))
-  const current = byPath.get([...selection].at(-1) || '')
-  const currentFile = current && selected.find(file => file.path === current.path)
+  })), [byPath, grouped, selection])
+  const currentFile = useMemo(() => {
+    const current = [...selection].at(-1)
+    return selected.find(file => file.path === current)
+  }, [selection, selected])
   function start(scope: UsageScope, target = currentFile) {
     dismiss()
     if (busy) return
@@ -127,8 +139,16 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     return listChanged(grouped, groups(project(state.latest), mode, search))
   }, [applied, state.latest, project, grouped, mode, search, sort, filters])
   const counted = selected.length ? selected : files
-  const total = counted.length && counted.every(file => file.size != null)
-    ? bytes(counted.reduce((sum, file) => sum + file.size!, 0)) : ''
+  const total = useMemo(() => {
+    if (!counted.length || loading || pendingSizes || measured < counted.length) return ''
+    let sum = 0
+    for (const file of counted) {
+      const size = sizes.get(file.path)?.size
+      if (size == null) return ''
+      sum += size
+    }
+    return bytes(sum)
+  }, [counted, sizes, measured, loading, pendingSizes])
 
   if (!waiting && selection.size !== selected.length) setSelection(retainSelection(files, selection))
   useEffect(() => {
@@ -138,8 +158,8 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
   }, [])
   useEffect(() => {
     list.current?.scrollTo(0, 0)
-  }, [search, filters, sort, asc, mode, refresh])
-  useEffect(() => () => opening.current?.abort(), [refresh])
+  }, [search, filters, sort, asc, mode, sizes, pendingSizes])
+  useLayoutEffect(() => () => opening.current?.abort(), [sizes])
 
   function dismiss() {
     window.clearTimeout(timer.current)
@@ -192,7 +212,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     const request = new AbortController()
     opening.current = request
     try {
-      const info = file.local == null ? { ...file, ...await metadata(file, request.signal) } : file
+      const info = file.local == null ? await sizes.resolve(file) : file
       if (request.signal.aborted) return
       const tab = openFile(app, info)
       if (!tab) details(info)
@@ -236,21 +256,20 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     </div>
   }
 
-  function renderGroup(group: Group, depth = 0): React.ReactNode {
+  function renderRow({ group, depth, file: asset }: Row, index: number) {
     const GroupIcon = mode === 'folder' ? Folder : FileText
     const closed = collapsed.has(group.key)
     const documentGroup = mode === 'document'
     const split = documentGroup ? group.title.lastIndexOf('/') : -1
-    return <div key={group.key} className={documentGroup ? 'document-group' : undefined}>
-      {group.key && <button className="group-heading" aria-expanded={!closed} title={documentGroup ? group.title : group.key}
+    if (!asset) return <button className="group-heading" data-row={index} aria-expanded={!closed} title={documentGroup ? group.title : group.key}
           onContextMenu={documentGroup ? undefined : event => contextMenu(event, { kind: 'folder', path: group.key })}
           style={{ paddingLeft: 10 + Math.min(depth * 16, 80) }} onClick={() => setCollapsed(toggle(collapsed, group.key))}>
           <ChevronRight /><GroupIcon /><span>{group.title.slice(split + 1) || group.title}</span>
           {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
           <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
-        </button>}
-      {!closed && group.children?.map(child => renderGroup(child, depth + 1))}
-      {!closed && group.files.map(file => <div className="grid-row asset" key={file.path} role="option"
+        </button>
+    const file = sizes.merge(asset)
+    return <div className="grid-row asset" data-row={index} role="option"
         aria-selected={selection.has(file.path)} tabIndex={0}
         onClick={event => {
           event.currentTarget.focus()
@@ -273,10 +292,9 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
           </span>
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
         </div>
-        <div>{file.ext || '—'}</div><div>{bytes(file.size)}</div><div>{date(file.updated)}</div>
+        <div>{file.ext || '—'}</div><div>{sizes.get(file.path) ? bytes(file.size) : '…'}</div><div>{date(file.updated)}</div>
         {usageCell(file.path)}
-      </div>)}
-    </div>
+      </div>
   }
 
   return <main ref={root} aria-label={title}>
@@ -306,7 +324,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
             setSort(key)
           }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
         </div>
-        <div className="rows" ref={list} role="listbox" aria-multiselectable="true"
+        <VirtualRows list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
           onCopy={event => {
             if (!selected.length) return
             event.preventDefault()
@@ -314,22 +332,23 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
             void copyLinks(selected, true, event.clipboardData)
           }}
           onScroll={() => { if (!popup || popup.kind === 'preview' || popup.kind === 'folder' || popup.kind === 'menu') dismiss() }}>
-          {!loading && grouped.map(group => renderGroup(group))}
-          {!files.length && <p>{message || (assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
-        </div>
+          {!files.length && <p>{message || (pendingSizes ? '正在读取文件大小…' : assets.length ? '没有符合条件的文件' : '资源目录为空')}</p>}
+        </VirtualRows>
       </div>
       {showPane && <References files={selected} context={{ state, docs, databases: byDatabase, jump }}
         query={() => start(selected.length === 1 ? 'current' : 'selected', selected[0])}
         status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
-    <footer><span>{files.length} 个文件{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
+    <footer><span>{(loading || pendingSizes) && '暂列 '}{files.length} 个文件{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
+      {scan && !complete && !!assets.length && <span role="status">正在读取文件大小 {measured}/{assets.length}
+        {pendingSizes && ' · 完成后应用' + (sizeFilter ? '筛选' : '排序')}</span>}
       {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
       {message && <span>{message}</span>}
       {changed && <button className="reapply" onClick={() => apply(state.latest)}>查询结果已更新，点击重新筛选</button>}
       {busy ? <CheckProgress state={state} cancel={usage.cancel} />
         : state.scope ? <button className="query-toggle result-summary" title="查看查询详情"
-          onClick={() => setPopup(popup?.kind === 'summary' ? undefined : { kind: 'summary' })}>{summaryLabel(state)}</button>
+          onClick={() => setPopup(popup?.kind === 'summary' ? undefined : { kind: 'summary' })}>{summary}</button>
           : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
     </footer>
     {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={assets.length}
@@ -338,7 +357,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} notebooks={state.notebooks}
       change={value => { apply(state.latest); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
-    {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} close={dismiss} details={details} leave={leave}
+    {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [popup.file]}
       query={busy ? undefined : () => start('current', popup.file)}
       enter={() => window.clearTimeout(timer.current)} />}
@@ -350,11 +369,11 @@ function FilterPanel({ assets, filters, notebooks, change }: {
 }) {
   const books = [...notebooks.values()].filter(book => !book.encrypted)
   const negative = filters.status === '无引用' || filters.status === '未确定'
-  const types = [...new Set(assets.map(file => file.category))]
-  const extensions = [...new Set(assets.map(file => '.' + file.ext))].sort()
+  const types = useMemo(() => [...new Set(assets.map(file => file.category))], [assets])
+  const extensions = useMemo(() => [...new Set(assets.map(file => '.' + file.ext))].sort(), [assets])
   const { sizeError, dateError } = filterRanges(filters)
-  const missingSize = assets.some(file => file.size == null)
-  const missingDate = assets.some(file => file.updated == null)
+  const missingSize = useMemo(() => assets.some(file => file.size == null), [assets])
+  const missingDate = useMemo(() => assets.some(file => file.updated == null), [assets])
   function choice(value: string) {
     return <button key={value} aria-pressed={filters.types.has(value)}
       onClick={() => change({ ...filters, types: toggle(filters.types, value) })}>
@@ -439,7 +458,8 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, close, details, enter, leave, query, copy, selection, open }: {
+function FilePopup({ popup, sizes, close, details, enter, leave, query, copy, selection, open }: {
+  sizes: SizeQueue
   popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void
   copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
   open: (file: Asset) => void
@@ -480,12 +500,10 @@ function FilePopup({ popup, close, details, enter, leave, query, copy, selection
   }
   useEffect(() => {
     if (file.size != null || kind === 'menu') return
-    const request = new AbortController()
-    metadata(file, request.signal).then(data => {
-      if (!request.signal.aborted) setInfo({ ...file, ...data })
-    }).catch(() => {})
-    return () => request.abort()
-  }, [file, kind])
+    let active = true
+    void sizes.resolve(file).then(data => { if (active) setInfo(data) })
+    return () => { active = false }
+  }, [file, kind, sizes])
   return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
     role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
     {kind === 'menu' && <>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, X } from 'lucide-react'
 import type { Asset } from './assets'
 import { canPreview, imageBlob } from './workspace'
@@ -111,7 +111,7 @@ export function References({ files, context, query, status, width, resize, close
   files: Asset[]; context: LookupContext; query: () => void; status: string; width: number; resize: (n: number) => void; close: () => void
 }) {
   const { state } = context
-  const pending = new Set(checking(state) ? state.paths : [])
+  const pending = useMemo(() => new Set(checking(state) ? state.paths : []), [state])
   return <aside style={{ width }}>
     <div className="grip" onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={event => {

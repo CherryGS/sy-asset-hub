@@ -25,8 +25,14 @@ export async function importScope(notebook: string, root: string, path: string |
   const base = '/data/' + notebook
   const hasAssets = async (directory: string) =>
     (await entries(directory)).some(item => item.name.toLowerCase() === 'assets')
-  if (await hasAssets(base) || (parents.length && await hasAssets(base + '/' + parents.join('/')))) return 'private'
-  if (!folder) return 'unknown'
+  // Overlap independent notebook lookups, but never wait for a slow parent
+  // when the notebook already establishes private placement.
+  const notebookAssets = hasAssets(base)
+  const parentAssets = parents.length ? hasAssets(base + '/' + parents.join('/')).catch(() => undefined) : false
+  if (await notebookAssets) return 'private'
+  const privateParent = await parentAssets
+  if (privateParent) return 'private'
+  if (privateParent == null || !folder) return 'unknown'
 
   // Check each existing component before descending. The kernel creates missing directories.
   const existing = new Set<string>()
@@ -35,15 +41,14 @@ export async function importScope(notebook: string, root: string, path: string |
     const list = await entries(directory)
     // A successful return to an exact path seen before submission confirms reuse.
     // Only use directories already needed here. Never crawl other days on import.
-    if (directory !== '/data') {
-      const prefix = directory.slice('/data/'.length) + '/'
-      for (const entry of list) {
-        if (entry.isDir === false && entry.isSymlink === false && safeSegment(entry.name) && !/[?#%]/.test(entry.name)) {
-          existing.add(prefix + entry.name)
-        }
+    const prefix = directory === '/data' ? '' : directory.slice('/data/'.length) + '/'
+    let item
+    for (const entry of list) {
+      if (!item && entry.name.toLowerCase() === segment) item = entry
+      if (prefix && entry.isDir === false && entry.isSymlink === false && safeSegment(entry.name) && !/[?#%]/.test(entry.name)) {
+        existing.add(prefix + entry.name)
       }
     }
-    const item = list.find(entry => entry.name.toLowerCase() === segment)
     if (!item) break
     if (item.isSymlink !== false || item.isDir !== true || item.name !== segment) return 'unknown'
     directory += '/' + segment

@@ -1,32 +1,39 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { catalog, type Database, type FileInfo, type Hint } from './assets'
-import { indexedDatabases, indexedLocations, inventory, withSizes } from './workspace'
+import { indexedDatabases, indexedLocations, inventory } from './workspace'
+import { sizeQueue } from './sizes'
+import { dailyFolder } from './dailyImport'
 
-type Listing = { files: FileInfo[]; partial: boolean; measuring?: boolean } | 'loading' | 'failed'
+type Listing = { files: FileInfo[]; partial: boolean; reading?: boolean } | 'loading' | 'failed'
 type Index<T> = { items: T[]; partial: boolean }
 
 export function useWorkspace() {
-  const [refresh, setRefresh] = useState(0)
+  const [sizes, setSizes] = useState(() => sizeQueue())
   const [indexedAt, setIndexedAt] = useState(Date.now)
   const [listing, setListing] = useState<Listing>('loading')
   const [index, setIndex] = useState<Index<Hint>>()
   const [databases, setDatabases] = useState<Index<Database>>()
+  useLayoutEffect(() => () => sizes.dispose(), [sizes])
   function reload() {
     setListing('loading')
     setIndex(undefined)
     setDatabases(undefined)
     setIndexedAt(Date.now())
-    setRefresh(n => n + 1)
+    setSizes(sizeQueue())
   }
 
   useEffect(() => {
     const request = new AbortController()
     const { signal } = request
-    inventory(signal).then(async data => {
+    let seen = 0
+    function update(data: Exclude<Listing, string>) {
       if (signal.aborted) return
-      setListing({ ...data, measuring: true })
-      const files = await withSizes(data.files, signal)
-      if (!signal.aborted) setListing({ ...data, files })
+      sizes.append(data.files.slice(seen))
+      seen = data.files.length
+      setListing(data)
+    }
+    inventory(signal, files => update({ files, partial: true, reading: true }), dailyFolder(new Date())).then(data => {
+      update(data)
     }).catch(() => {
       if (!signal.aborted) setListing('failed')
     })
@@ -41,21 +48,24 @@ export function useWorkspace() {
       if (!signal.aborted) setDatabases({ items: [], partial: true })
     })
     return () => request.abort()
-  }, [refresh])
+  }, [sizes])
 
-  const assets = useMemo(() => catalog(
+  const base = useMemo(() => catalog(
     typeof listing === 'string' ? [] : listing.files,
     index?.items ?? [], databases?.items,
   ), [listing, index, databases])
-  const loading = listing === 'loading'
-  const measuring = typeof listing === 'object' && !!listing.measuring
-  const waiting = loading || !index || !databases || measuring
+  const measured = useSyncExternalStore(sizes.subscribe, sizes.progress)
+  const loading = listing === 'loading' || (typeof listing === 'object' && !!listing.reading)
+  const complete = !loading && measured === base.length
+  // Only commit metadata to membership, sort order and grouping once.
+  const assets = useMemo(() => complete ? base.map(sizes.merge) : base, [base, complete, sizes])
+  const waiting = loading || !index || !databases
   const message = loading ? '正在读取资源…' : listing === 'failed' ? '资源目录读取失败，请刷新重试'
-    : listing.partial ? '部分目录或文件未读取' : measuring ? '正在读取文件大小…' : ''
+    : listing.partial ? '部分目录或文件未读取' : ''
   const indexMessage = [
     !index ? '正在读取索引…' : index.partial ? '资源索引读取不完整' : '',
     !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
   ].filter(Boolean).join(' · ')
   const partial = typeof listing === 'string' || listing.partial
-  return { assets, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, refresh }
+  return { assets, sizes, measured, complete, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload }
 }

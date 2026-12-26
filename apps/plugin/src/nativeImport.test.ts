@@ -109,6 +109,36 @@ it.each(['encrypted', 'notebook', 'parent', 'local', 'explicit'])('keeps %s priv
   expect(notify).not.toHaveBeenCalled()
 })
 
+it('overlaps private directory reads and checks again before each subsequent upload', async () => {
+  const { start, block, directories, form, fetch, notify } = setup()
+  const parent = '20261226000000-ccccccc'
+  block.path = '/' + parent + '/' + root + '.sy'
+  const base = '/data/' + notebook
+  const nested = base + '/' + parent
+  let release!: () => void
+  const normal = fetch.getMockImplementation()!
+  fetch.mockImplementation(async (route, options) => {
+    if (JSON.parse(String(options.body)).path === base) {
+      await new Promise<void>(resolve => { release = resolve })
+    }
+    return normal(route, options)
+  })
+  const request = start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fetch.mock.calls.map(([, opts]) => JSON.parse(String(opts.body)).path).filter(Boolean)).toEqual([base, nested])
+  release()
+  await request.decision
+  expect(form()?.assetsDirPath).toBe(folder)
+  await request.finish()
+  fetch.mockImplementation(normal)
+  directories[nested] = [{ name: 'ASSETS' }]
+  const other = start()
+  await other.decision
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await other.finish()
+  expect(notify).not.toHaveBeenCalled()
+})
+
 it.each(['closed', 'symlink', 'failed', 'wrong-root', 'stale', 'timeout'])('preserves input on %s', async kind => {
   const { start, editor, block, box, directories, fetch, form, notify } = setup()
   if (kind === 'closed') box.closed = true

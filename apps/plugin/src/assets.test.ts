@@ -46,6 +46,17 @@ describe('workspace paths', () => {
 })
 
 describe('shared browsing results', () => {
+  it('extends only ambiguous ID suffixes among thousands of repeated labels', () => {
+    const files = Array.from({ length: 5000 }, (_, i) => ({
+      path: 'assets/shot-20261224010101-' + String(i).padStart(4, '0') + 'xyz.png',
+    }))
+    files.push({ path: 'assets/shot-20261224010101-abcdefg.png' }, { path: 'assets/shot.png' }, { path: 'assets/a/shot.png' })
+    const matches = results(catalog(files, []), '', noFilters, 'label', true)
+    const details = new Set(matches.map(file => file.detail))
+    expect(details.size).toBe(files.length)
+    for (const detail of ['assets', 'assets/a', 'assets · defg', 'assets · 0001xyz']) expect(details.has(detail)).toBe(true)
+  })
+
   it('uses file and document paths, titles, literal spaces and inclusive type filters', () => {
     expect(search(' ')).toHaveLength(3)
     expect(search('资料 库')).toHaveLength(2)

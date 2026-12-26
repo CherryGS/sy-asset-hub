@@ -103,6 +103,58 @@ it('keeps readable folders when a subdirectory fails and skips unsafe entries', 
   expect(paths).toEqual(['/data/assets', '/data/assets/broken', '/data/assets/2026'])
 })
 
+it('publishes early immutable listings and retains breadth-first order across concurrent directory reads', async () => {
+  const names = ['a', 'b', 'c', 'd', 'e']
+  const snapshots: { path: string }[][] = []
+  let outstanding = 0, peak = 0
+  vi.stubGlobal('fetch', async (_route: string, options: RequestInit) => {
+    const { path } = JSON.parse(String(options.body))
+    if (path === '/data/assets') return ok([{ name: 'root' }, ...names.map(name => ({ name, isDir: true }))])
+    peak = Math.max(peak, ++outstanding)
+    await new Promise(resolve => setTimeout(resolve, path === '/data/assets/a' ? 5 : 0))
+    outstanding--
+    return ok([{ name: 'file' }])
+  })
+  const result = await inventory(new AbortController().signal, files => snapshots.push(files))
+  expect(peak).toBe(4)
+  expect(snapshots[0].map(file => file.path)).toEqual(['assets/root'])
+  expect(result.files.map(file => file.path)).toEqual(['assets/root', ...names.map(name => 'assets/' + name + '/file')])
+})
+
+it('shows the preferred branch before unrelated archives and never shortcuts a symlink', async () => {
+  const preferred = 'assets/2026/12/26'
+  for (const isSymlink of [false, true]) {
+    const paths: string[] = []
+    const snapshots: string[][] = []
+    vi.stubGlobal('fetch', async (_route: string, options: RequestInit) => {
+      const { path } = JSON.parse(String(options.body))
+      paths.push(path)
+      if (path === '/data/assets') return ok([{ name: 'root' }, { name: 'archive', isDir: true }, { name: '2026', isDir: true }])
+      if (path === '/data/assets/2026') return ok([{ name: '12', isDir: true, isSymlink }])
+      if (path === '/data/assets/2026/12') return ok([{ name: '26', isDir: true }])
+      return ok([{ name: 'file' }])
+    })
+    const { partial } = await inventory(new AbortController().signal,
+      files => snapshots.push(files.map(file => file.path)), preferred)
+    expect(partial).toBe(isSymlink)
+    expect(paths.at(-1)).toBe('/data/assets/archive')
+    if (isSymlink) expect(paths).not.toContain('/data/assets/2026/12')
+    else expect(snapshots.at(-1)).toEqual(['assets/root', preferred + '/file'])
+  }
+})
+
+it('rejects failed root reads and does not descend after cancellation', async () => {
+  const request = new AbortController()
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ code: -1 })).mockImplementation(() => {
+    request.abort()
+    return ok([{ name: 'sub', isDir: true }])
+  })
+  vi.stubGlobal('fetch', fetch)
+  await expect(inventory(request.signal)).rejects.toThrow()
+  await expect(inventory(request.signal)).rejects.toThrow()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
 it('does not preview files that are remote, unmeasured or too large', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ code: 0, data: { size: 1000, downloaded: false } }))
   const remote = await metadata({ path: 'assets/remote.png' }, new AbortController().signal)

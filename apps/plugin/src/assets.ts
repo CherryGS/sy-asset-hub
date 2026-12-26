@@ -174,23 +174,42 @@ export function results(assets: Asset[], search: string, filters: Filters, key: 
     return file.path.toLowerCase().includes(query) || file.label.toLowerCase().includes(query)
       || [...file.documents.values()].some(([doc]) => matchesDoc(doc, query))
   })
-  const labels = new Map<string, Asset[]>()
+  const labels = new Set<string>()
+  const repeated = new Set<string>()
+  const siblings = new Map<string, Asset[]>()
   for (const file of matches) {
-    const siblings = labels.get(file.label) ?? []
-    siblings.push(file)
-    labels.set(file.label, siblings)
+    if (labels.has(file.label)) repeated.add(file.label)
+    labels.add(file.label)
+    const key = file.folder + '/' + file.label
+    const names = siblings.get(key) ?? []
+    names.push(file)
+    siblings.set(key, names)
+  }
+  const suffixes = new Map<Asset, string>()
+  for (const names of siblings.values()) {
+    if (names.length < 2) continue
+    // Only ambiguous suffixes need another character. SiYuan IDs have fixed length.
+    let pending = names.filter(file => file.id)
+    for (let n = 4; pending.length; n++) {
+      const seen = new Set<string>()
+      const shared = new Set<string>()
+      for (const file of pending) {
+        const suffix = file.id.slice(-n)
+        if (seen.has(suffix)) shared.add(suffix)
+        seen.add(suffix)
+      }
+      pending = pending.filter(file => {
+        const suffix = file.id.slice(-n)
+        if (n < file.id.length && shared.has(suffix)) return true
+        suffixes.set(file, suffix)
+        return false
+      })
+    }
   }
   return matches.map(file => {
-    const collisions = labels.get(file.label)!
-    if (collisions.length === 1) return file
-    let detail = file.folder
-    const sameFolder = collisions.filter(other => other.folder === file.folder && other !== file)
-    if (sameFolder.length && file.id) {
-      let n = 4
-      while (n < file.id.length && sameFolder.some(other => other.id.endsWith(file.id.slice(-n)))) n++
-      detail += ' · ' + file.id.slice(-n)
-    }
-    return { ...file, detail }
+    if (!repeated.has(file.label)) return file
+    const suffix = suffixes.get(file)
+    return { ...file, detail: file.folder + (suffix ? ' · ' + suffix : '') }
   }).sort((left, right) => {
     const a = key === 'references' ? count(left) : left[key]
     const b = key === 'references' ? count(right) : right[key]
