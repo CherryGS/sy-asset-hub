@@ -17,7 +17,8 @@ export function checkRequested(request: Reveal, usage: UsageService, inventory: 
   else void usage.start('current', [request.file.path], partial, [...inventory])
 }
 
-export function editorMenus(bus: EventBus, open: (request: Reveal) => Promise<boolean>, notify: (text: string) => void) {
+export function editorMenus(bus: EventBus, open: (request: Reveal) => Promise<boolean>,
+  notify: (text: string) => void, icon: string) {
   let active: AbortController | undefined
   let disposed = false
   function offer({ menu, protyle }: Menu, raw: string | null) {
@@ -38,7 +39,7 @@ export function editorMenus(bus: EventBus, open: (request: Reveal) => Promise<bo
       } catch { /* Fail closed on unavailable notebook or directory evidence. */ }
       if (!signal.aborted) notify('无法定位此资源，请确认文件位于工作空间的全局资源目录')
     }
-    menu.addItem({ label: '资源中心', icon: 'iconFolder', submenu: [
+    menu.addItem({ label: '资源中心', icon, submenu: [
       { label: '定位文件', click: () => invoke('locate') },
       { label: '属性', click: () => invoke('properties') },
       { label: '查询此文件的引用', click: () => invoke('check') },

@@ -76,7 +76,7 @@ it('verifies the qualified destination and refuses local, deferred or encrypted 
 it('uses native menu targets, ignores external links and drops superseded and unloaded requests', async () => {
   const { directories } = host()
   const on = vi.fn(), off = vi.fn(), notify = vi.fn(), open = vi.fn(async () => true)
-  const stop = editorMenus({ on, off, once: vi.fn(), emit: vi.fn() }, open, notify)
+  const stop = editorMenus({ on, off, once: vi.fn(), emit: vi.fn() }, open, notify, 'iconSyAssetHub')
   const addItem = vi.fn()
   const img = { getAttribute: (key: string) => key === 'data-src' ? encoded : null }
   const element = { querySelector: () => img, getAttribute: vi.fn(() => 'https://example.org') }
@@ -85,6 +85,7 @@ it('uses native menu targets, ignores external links and drops superseded and un
   expect(addItem).not.toHaveBeenCalled()
   element.getAttribute.mockReturnValue(path)
   for (const [, handler] of on.mock.calls) handler({ detail })
+  expect(addItem.mock.calls.map(([item]) => item.icon)).toEqual(['iconSyAssetHub', 'iconSyAssetHub'])
   expect(element.getAttribute).toHaveBeenCalledWith('data-href')
   const [image, link] = addItem.mock.calls.map(([item]) => item.submenu)
   await Promise.all([image[2].click(), link[1].click()])

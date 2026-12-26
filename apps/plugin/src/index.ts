@@ -6,10 +6,10 @@ import { mountTab } from './tab'
 import { UsageService } from './usage'
 import { editorMenus } from './editor'
 import { managedFiles, reference } from './managedFile'
-import topBarIcon from './topBarIcon.svg?raw'
+import assetHubIcon from './assetHubIcon.svg?raw'
 
 const tabType = 'asset-hub'
-const tabIcon = 'iconFolder'
+const pluginIcon = 'iconSyAssetHub'
 
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, ReturnType<typeof mountTab>>()
@@ -20,11 +20,12 @@ export default class AssetHubPlugin extends Plugin {
   private stopImports?: () => void
 
   onload() {
+    this.addIcons(assetHubIcon)
     this.stopDesktopReads = enableDesktopReads(getFrontend)
     const { tabs, displayName, app, arrivals } = this
     // SiYuan restores missing custom data as {} and compares it when reusing tabs.
     const open = () => openTab({
-      app, custom: { id: this.name + tabType, icon: tabIcon, title: displayName, data: {} },
+      app, custom: { id: this.name + tabType, icon: pluginIcon, title: displayName, data: {} },
     })
     this.stopMenus = editorMenus(this.eventBus, async request => {
       const tab = await open()
@@ -32,7 +33,7 @@ export default class AssetHubPlugin extends Plugin {
       if (!mounted || request.signal.aborted) return false
       mounted.send([request.file], request)
       return true
-    }, showMessage)
+    }, showMessage, pluginIcon)
     this.stopImports = listenForImports(this.eventBus, () =>
       window.siyuan.config?.system.kernelVersion === '3.9.1' &&
       ['desktop', 'desktop-window', 'browser-desktop'].includes(getFrontend()), showMessage, paths => {
@@ -76,9 +77,8 @@ export default class AssetHubPlugin extends Plugin {
     })
     const openAssetHub = () => { void open() }
     this.addCommand({ langKey: 'openAssetHub', langText: displayName, callback: openAssetHub })
-    this.addIcons(topBarIcon)
     this.addTopBar({
-      id: tabType, position: 'right', icon: 'iconSyAssetHub', title: displayName, callback: openAssetHub,
+      id: tabType, position: 'right', icon: pluginIcon, title: displayName, callback: openAssetHub,
     })
   }
 
