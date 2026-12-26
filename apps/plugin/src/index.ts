@@ -1,4 +1,5 @@
-import { openTab, Plugin, showMessage } from 'siyuan'
+import { getFrontend, openTab, Plugin, showMessage } from 'siyuan'
+import { listenForImports } from './nativeImport'
 import { mountTab } from './tab'
 import { UsageService } from './usage'
 
@@ -7,8 +8,12 @@ const tabType = 'asset-hub'
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, () => void>()
   private usage?: UsageService
+  private stopImports?: () => void
 
   onload() {
+    this.stopImports = listenForImports(this.eventBus, () =>
+      window.siyuan.config?.system.kernelVersion === '3.9.1' &&
+      ['desktop', 'desktop-window', 'browser-desktop'].includes(getFrontend()), showMessage)
     const { tabs, displayName, app } = this
     const usage = this.usage = new UsageService()
     this.addTab({
@@ -48,6 +53,8 @@ export default class AssetHubPlugin extends Plugin {
   }
 
   onunload() {
+    this.stopImports?.()
+    this.stopImports = undefined
     this.usage?.dispose()
     this.usage = undefined
     for (const unmount of this.tabs.values()) unmount()

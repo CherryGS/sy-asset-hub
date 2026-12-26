@@ -2,9 +2,9 @@ import type { APIPOSTRoutes } from 'siyuan'
 import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
 
 type Route = '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
-  | '/api/notebook/openNotebook' | '/api/block/getBlockInfo'
+  | '/api/notebook/openNotebook' | '/api/block/getBlockInfo' | '/api/notebook/lsNotebooks'
 
-async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['request'], signal: AbortSignal) {
+export async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['request'], signal: AbortSignal) {
   const res = await fetch(route, {
     method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' }, signal,
   })

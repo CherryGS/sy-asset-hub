@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { IAssetUploadDecision, IAssetUploadResult, IEventBusMap, IProtyle } from 'siyuan'
+import { listenForImports } from './nativeImport'
+import { importNotice } from './dailyImport'
+
+type Detail = IEventBusMap['before-upload-assets']
+const notebook = '20261226000000-aaaaaaa'
+const root = '20261226000000-bbbbbbb'
+const folder = 'assets/2026/01/05'
+const daily = folder + '/x.png'
+const skipped = '本次未自动整理，已交由思源处理'
+const unknown = '未能确认资源存放位置'
+const x = new File(['x'], '<x>.png')
+const y = new File(['y'], x.name)
+const fileInput = { kind: 'files' as const, files: [x] }
+const local = { kind: 'local-files' as const, files: [{ path: 'x', size: 1 }] }
+
+function setup(supported = true) {
+  const on = vi.fn()
+  const off = vi.fn()
+  const notify = vi.fn()
+  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify)
+  const before = on.mock.calls[0][1]
+  const upload: NonNullable<IProtyle['options']['upload']> = {
+    url: '/upload', fieldName: 'file[]', extraData: { custom: 'keep' },
+  }
+  const editor = { notebookId: notebook, block: { rootID: root }, options: { upload }, upload: {} } as IProtyle
+
+  const box = { id: notebook, closed: false, encrypted: false }
+  const block = { box: notebook, rootID: root, path: '/' + root + '.sy' }
+  const directories: Record<string, unknown[]> = {}
+  const fetch = vi.fn(async (route: string, options: RequestInit) => {
+    const { path } = JSON.parse(String(options.body))
+    const data = route.endsWith('/lsNotebooks') ? { notebooks: [box] }
+      : route.endsWith('/getBlockInfo') ? block : directories[path] ?? []
+    return Response.json({ code: 0, data })
+  })
+  vi.stubGlobal('fetch', fetch)
+
+  function start(overrides: Partial<Detail> = {}) {
+    const controller = new AbortController()
+    let complete!: (result: IAssetUploadResult) => void
+    let decision: PromiseLike<IAssetUploadDecision> | undefined
+    const detail: Detail = {
+      requestId: 'test', signal: controller.signal, protyle: editor,
+      input: fileInput, source: 'paste', target: 'editor',
+      respondWith(response) { decision = Promise.resolve(response) },
+      onComplete(callback) { complete = callback },
+      ...overrides,
+    }
+    expect(before({ detail })).toBeUndefined()
+    expect(complete).toBeTypeOf('function')
+    return {
+      decision, controller,
+      async finish(path = daily, status: IAssetUploadResult['status'] = 'success') {
+        complete({ requestId: 'test', status, input: detail.input, acceptedInput: detail.input,
+          succFiles: [{ index: 0, name: 'x', path }] })
+        await vi.advanceTimersByTimeAsync(0)
+      },
+    }
+  }
+  function form(files = [x]) {
+    upload.validate?.(files)
+    return upload.extraData
+  }
+  return { start, form, upload, editor, notify, box, block, directories, fetch, stop, off, before }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date(2026, 0, 5, 23, 59, 59))
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it.each(['paste', 'drop', 'file-picker'] as const)('uses the initial local day once for %s', async source => {
+  const { start, form, upload, notify } = setup()
+  const descriptors = Object.getOwnPropertyDescriptors(upload)
+  const request = start({ source })
+  vi.setSystemTime(new Date(2026, 0, 6))
+  const response = await request.decision
+  expect(response).toEqual({ action: 'replace', input: fileInput })
+  expect(response?.action === 'replace' && response.input.files[0]).toBe(x)
+  expect(form()).toEqual({ custom: 'keep', assetsDirPath: folder })
+  expect(Object.getOwnPropertyDescriptors(upload)).toEqual(descriptors)
+  expect(form()).toEqual({ custom: 'keep' })
+  const next = start()
+  await next.decision
+  expect(form()?.assetsDirPath).toBe('assets/2026/01/06')
+  await next.finish('assets/old/x.png')
+  await request.finish()
+  expect(notify.mock.calls).toEqual([[unknown]])
+})
+
+it.each(['encrypted', 'notebook', 'parent', 'local', 'explicit'])('keeps %s private placement quiet', async kind => {
+  const { start, upload, box, block, directories, notify } = setup()
+  const parent = '20261226000000-ccccccc'
+  block.path = '/' + parent + '/' + root + '.sy'
+  if (kind === 'encrypted') box.encrypted = true
+  else if (kind === 'explicit') upload.extraData = { assetsDirPath: notebook + '/assets' }
+  else directories['/data/' + notebook + (kind === 'parent' ? '/' + parent : '')] = [{ name: 'assets' }]
+  const request = start({ input: kind === 'local' ? local : fileInput })
+  if (kind === 'local') expect(request.decision).toBeUndefined()
+  else await request.decision
+  await request.finish('assets/other.png')
+  expect(upload.validate).toBeUndefined()
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it.each(['closed', 'symlink', 'failed', 'wrong-root', 'stale', 'timeout'])('preserves input on %s', async kind => {
+  const { start, editor, block, box, directories, fetch, form, notify } = setup()
+  if (kind === 'closed') box.closed = true
+  if (kind === 'symlink') directories['/data'] = [{ name: 'assets', isDir: true, isSymlink: true }]
+  if (kind === 'failed') fetch.mockRejectedValueOnce(new Error())
+  if (kind === 'wrong-root') block.rootID = notebook
+  if (kind === 'timeout') fetch.mockImplementationOnce(() => new Promise(() => {}))
+  const request = start()
+  if (kind === 'timeout') {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  }
+  expect(await request.decision).toEqual({ action: 'replace', input: fileInput })
+  if (kind === 'stale') editor.block.rootID = notebook
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await request.finish()
+  expect(notify.mock.calls).toEqual([[skipped]])
+})
+
+it.each(['version', 'local', 'handler', 'validate', 'file', 'url', 'field', 'frozen', 'explicit'])(
+  'does not take over %s', async kind => {
+    const { start, upload, notify } = setup(kind !== 'version')
+    if (kind === 'handler') upload.handler = () => null
+    if (kind === 'validate') upload.validate = () => true
+    if (kind === 'file') upload.file = files => files
+    if (kind === 'url') upload.url = '/custom'
+    if (kind === 'field') upload.fieldName = 'custom'
+    if (kind === 'frozen') Object.freeze(upload)
+    if (kind === 'explicit') upload.extraData = { assetsDirPath: 'assets/custom' }
+    const before = Object.getOwnPropertyDescriptors(upload)
+    const request = start({ input: kind === 'local' ? local : fileInput })
+    expect(request.decision).toBeUndefined()
+    await request.finish()
+    expect(notify.mock.calls).toEqual([[skipped]])
+    expect(Object.getOwnPropertyDescriptors(upload)).toEqual(before)
+  })
+
+it.each([true, false])('invalidates shared options before substitution, candidate finishes first %s', async first => {
+  const { start, editor, form, notify } = setup()
+  const a = start()
+  await a.decision
+  const b = start({ source: 'programmatic', protyle: { ...editor }, input: { kind: 'files', files: [y] } })
+  expect(b.decision).toBeUndefined()
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await (first ? a : b).finish()
+  const c = start()
+  await c.decision
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await (first ? b : a).finish()
+  await c.finish('', 'canceled')
+  expect(notify.mock.calls).toEqual([[skipped]])
+  const d = start()
+  await d.decision
+  expect(form()?.assetsDirPath).toBe(folder)
+})
+
+it('does not direct overlapping preflights or reordered and unmarked requests', async () => {
+  const { start, form, upload } = setup()
+  const a = start()
+  const b = start()
+  await Promise.all([a.decision, b.decision])
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await a.finish()
+  await b.finish()
+  const c = start({ input: { kind: 'files', files: [x, y] } })
+  await c.decision
+  expect(form([y, x])?.assetsDirPath).toBeUndefined()
+  expect(upload.validate).toBeUndefined()
+  await c.finish()
+  await start().decision
+  upload.validate?.([x])
+  expect(form()?.assetsDirPath).toBeUndefined()
+})
+
+it('rechecks sharing at validation when an unrelated pending editor switches options', async () => {
+  const { start, editor, form, upload, notify } = setup()
+  const other = { ...editor, options: { ...editor.options, upload: { ...upload } } }
+  const background = start({ protyle: other, target: 'background' })
+  const request = start()
+  await request.decision
+  expect(upload.validate).toBeTypeOf('function')
+  other.options.upload = upload
+  expect(form()?.assetsDirPath).toBeUndefined()
+  await request.finish()
+  await background.finish()
+  expect(notify.mock.calls).toEqual([[skipped]])
+})
+
+it('aborts checks on unload without needing a completion callback', async () => {
+  const { start, fetch, upload, stop } = setup()
+  fetch.mockImplementationOnce(() => new Promise(() => {}))
+  const pending = start()
+  stop()
+  await pending.decision
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  expect(upload.validate).toBeUndefined()
+})
+
+it.each(['abort', 'unload', 'filter', 'competing', 'canceled', 'failed'])('restores armed options on %s', async kind => {
+  const { start, upload, notify, stop, off, before } = setup()
+  const request = start()
+  await request.decision
+  upload.validate?.([x])
+  if (kind === 'abort') request.controller.abort()
+  if (kind === 'unload') {
+    stop()
+    expect(off).toHaveBeenCalledWith('before-upload-assets', before)
+  }
+  if (kind === 'filter') await Promise.resolve()
+  if (kind === 'competing') upload.extraData = { other: 'new' }
+  if (kind === 'failed' || kind === 'canceled') await request.finish('', kind)
+  expect(upload.validate).toBeUndefined()
+  expect(upload.extraData).toEqual(kind === 'competing' ? { other: 'new' } : { custom: 'keep' })
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it('honors host abort without completion, and preserves another validator', async () => {
+  const { start, fetch, upload } = setup()
+  fetch.mockImplementationOnce(() => new Promise(() => {}))
+  const pending = start()
+  pending.controller.abort()
+  await pending.decision
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  const request = start()
+  await request.decision
+  const custom = () => false
+  expect(upload.validate).toBeTypeOf('function')
+  upload.validate = custom
+  await request.finish()
+  expect(upload.validate).toBe(custom)
+})
+
+it('recognizes only exact pre-existing regular files on the checked route as reused', async () => {
+  const { start, form, notify, directories } = setup()
+  directories['/data'] = [{ name: 'assets', isDir: true, isSymlink: false }]
+  directories['/data/assets'] = [
+    { name: 'a b.png', isDir: false, isSymlink: false },
+    { name: 'linked.png', isDir: false, isSymlink: true },
+  ]
+  for (const path of ['assets/a b.png', 'assets/linked.png', 'assets/old/a b.png', 'assets/a%20b.png']) {
+    const request = start()
+    await request.decision
+    expect(form()?.assetsDirPath).toBe(folder)
+    await request.finish(path)
+    if (path === 'assets/a b.png') expect(notify).not.toHaveBeenCalled()
+  }
+  expect(notify.mock.calls).toEqual([[unknown], [unknown], [unknown]])
+})
+
+it('uses compacted result indices and original positions, without relying on names', () => {
+  const result = {
+    status: 'partial' as const, input: { files: [x, x, x, y, x] }, acceptedInput: { files: [x, x, y, x] },
+    rejected: [{ index: 0 }], failedFiles: [{ index: 1 }],
+    succFiles: [{ index: 2, path: 'assets/old/x.png' }, { index: 0, path: daily }],
+    succMap: { [x.name]: daily },
+  }
+  const last = '第4项 &lt;x&gt;.png、第5项 &lt;x&gt;.png）'
+  expect(importNotice(result, folder)).toBe(unknown + '（' + last)
+  expect(importNotice(result)).toBe(skipped + '（第2项 &lt;x&gt;.png、' + last)
+  expect(importNotice({ ...result, succFiles: [] }, folder)).toBe(unknown + '（第2项 &lt;x&gt;.png、' + last)
+})
