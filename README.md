@@ -1,6 +1,6 @@
 # Asset Hub for SiYuan
 
-Preview and reuse attachments, find the notes that reference them, check for missing files and compare duplicates. Asset Hub covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
+Browse attachments one by one, reuse them in notes, find references, check for missing files and compare duplicates. Asset Hub covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
 
 [简体中文](README_zh_CN.md) · [Download plugin](https://github.com/CherryGS/sy-asset-hub/releases/latest/download/package.zip) · [Report an issue](https://github.com/CherryGS/sy-asset-hub/issues)
 
@@ -21,6 +21,25 @@ Preview and reuse attachments, find the notes that reference them, check for mis
 | 3.9.1 on mobile and mobile web | Night image filters and automatic conversion in the regular editor |
 
 On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify that the workspace is local. Otherwise it uses the SiYuan API.
+
+## Browse files in the Asset Hub tab
+
+**Double-click a file** to see a larger preview. Use `←` / `→` or the arrows at the top to switch files. You can also choose **Browse files** from the right-click menu or the preview that appears when you hover over a file icon.
+
+| What to browse | How to start |
+| --- | --- |
+| Current list | With zero or one file selected, double-click any previewable file. The viewer respects your search, filters and sort order, skipping collapsed groups. A file listed under several notes appears only once. |
+| Selected files only | Select several files, then double-click one of them. The viewer follows list order even when the files are far apart. Double-click an unselected file to browse the current list instead. |
+
+In the example below, **Selected files** and `2 / 3` show that you’re viewing the second of three selected images.
+
+![Sunset ridge in the viewer, with file navigation at the top and image zoom controls below](screenshots/viewer-en.png)
+
+Press `Esc` or click the close button at the top right to return to the list. The list scrolls to the **last file you viewed** and outlines the focused row. The selection and references pane stay as they were. Press `Space` to select or deselect that row.
+
+Press `Enter` to open a file directly in SiYuan. Double-clicking a file that cannot be previewed also tries to open it in SiYuan. If that fails, Asset Hub shows its properties. If a preview is unavailable while browsing, you can still move on to the next file.
+
+Both the viewer and hover previews require the file to be downloaded to the device running the SiYuan kernel. The limits are 5 MiB for images, 8 MiB for PDFs, 16 MiB for audio or video and 2 MiB for UTF-8 text. Text previews show the first 64 KiB.
 
 ## Organize assets by month
 
@@ -73,8 +92,7 @@ For unresolved operations, keep backups and staged files. Compare the report, Si
 
 - **Find a file.** In **All**, search by filename, path or the name of a document that uses the file. Click a column heading to sort. **Filters** can narrow the list by file status, type, extension, size, modification date, folder, reference status, source or notebook.
 - **Browse by location or note.** In **Folders**, right-click a folder to **Copy folder path**. In **Documents**, expand a note to see its files. An attachment can appear under several notes.
-- **Preview a file.** Hover over its icon or right-click and choose **Properties** for details. The file must be downloaded to the device running the kernel. Preview limits are 5 MiB for images, 8 MiB for PDFs, 16 MiB for audio or video and 2 MiB for UTF-8 text. Text previews show the first 64 KiB.
-- **Browse files.** Double-click a previewable file or choose **Browse files** in the context menu or hover preview. Use `←` / `→` or the buttons at the top to switch files. Start on a file in a multi-selection to browse just those files. Otherwise, follow the current list order, skipping collapsed groups. Press `Esc` to focus the last viewed file in the list while keeping the selection and references pane intact. The same preview limits apply. Double-clicking a file that cannot be previewed works like pressing `Enter`. SiYuan tries to open the file and shows its properties if it cannot.
+- **Preview a file.** Hover over its icon for a quick preview. Right-click and choose **Properties** or press `Alt+Enter` for file details.
 - **Insert an existing file.** Select a file, press `Ctrl+C` or choose **Copy asset reference** from its context menu, then paste into the editor. Hold `Ctrl` or `⌘` while clicking to select several files. To link to an image without embedding it, choose **Copy Markdown link**.
 - **Start from a note.** Right-click an image or attachment link in the editor. Open **Asset Hub** and choose **Locate file**, **Properties** or **Check references to this file**.
 
