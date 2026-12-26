@@ -51,6 +51,9 @@ export function deployPlugin({ repository, workspace }) {
   directory(plugins, false);
   const target = join(plugins, pluginId);
   const installed = directory(target, false) && readdirSync(target).length > 0;
+  const screenshots = Object.keys(files).some(name => name.startsWith("screenshots/"));
+  const imageDirectory = join(target, "screenshots");
+  if (screenshots) directory(imageDirectory, false);
   // Publish the manifest last, once its entry point and readmes are present.
   const names = Object.keys(files).filter((name) => name !== "plugin.json");
   names.push("plugin.json");
@@ -70,6 +73,7 @@ export function deployPlugin({ repository, workspace }) {
   }
 
   mkdirSync(target, { recursive: true });
+  if (screenshots) mkdirSync(imageDirectory, { recursive: true });
   const changed = [];
   try {
     for (const name of names) {

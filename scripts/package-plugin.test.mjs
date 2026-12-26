@@ -51,6 +51,21 @@ test("the package is deterministic and has only the runtime, docs and notices at
   assert.equal(Buffer.from(files["third-party-runtime.txt"]).toString(), "Library notices");
 });
 
+test("include only referenced screenshots with the same relative paths in both guides", (t) => {
+  const { root, build } = fixture(t);
+  mkdirSync(join(root, "screenshots"));
+  for (const name of ["uploads-en", "uploads-zh", "unused"]) writeFileSync(join(root, "screenshots", name + ".png"), icon);
+  writeFileSync(join(root, "README.md"), "![Uploads](screenshots/uploads-en.png)");
+  writeFileSync(join(root, "README_zh_CN.md"), "![新上传的附件](screenshots/uploads-zh.png)");
+  const files = unzipSync(readFileSync(build().path));
+  for (const lang of ["en", "zh"]) assert.deepEqual(Buffer.from(files[`screenshots/uploads-${lang}.png`]), icon);
+  assert.equal(files["screenshots/unused.png"], undefined);
+  rmSync(join(root, "screenshots", "uploads-en.png"));
+  assert.throws(build, /uploads-en.png/);
+  writeFileSync(join(root, "README.md"), "![Other](screenshots/../other.png)");
+  assert.throws(build, /Invalid README screenshot/);
+});
+
 test("reject missing, oversized or incorrectly sized icons", (t) => {
   const { distribution, build } = fixture(t);
   const path = join(distribution, "icon.png");

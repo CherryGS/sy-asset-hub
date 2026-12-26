@@ -53,6 +53,18 @@ export function readPluginBuild({ repository, distribution, expectedManifest, ex
   assert.ok(icon.length >= 24 && icon.length <= 64 * 1024 && icon.toString("hex", 0, 8) === "89504e470d0a1a0a"
     && icon.readUInt32BE(16) === 160 && icon.readUInt32BE(20) === 160, "Expected a 160 × 160 PNG icon up to 64 KiB");
   for (const name of [...docs, "LICENSE"]) entries[name] = readAsset(repository, name);
+  // Preserve relative image links in the installed guides without shipping unused captures.
+  const screenshots = new Set();
+  for (const doc of docs) {
+    for (const [, path] of entries[doc].toString("utf8").matchAll(/!\[[^\]\n]*\]\((screenshots\/[^)\n]+)\)/g)) {
+      assert.match(path, /^screenshots\/[a-z0-9-]+\.png$/, "Invalid README screenshot");
+      screenshots.add(path);
+    }
+  }
+  if (screenshots.size) {
+    assert.ok(lstatSync(join(repository, "screenshots")).isDirectory(), "Expected a local screenshots directory");
+    for (const path of screenshots) entries[path] = readAsset(repository, path);
+  }
   return entries;
 }
 

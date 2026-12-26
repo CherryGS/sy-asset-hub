@@ -33,7 +33,7 @@ function fixture(t) {
   writeFileSync(join(dist, "icon.png"), readFileSync(new URL("../apps/plugin/public/icon.png", import.meta.url)));
   writeFileSync(join(dist, "package.zip"), "do not copy");
   for (const name of ["README.md", "README_zh_CN.md", "LICENSE"]) writeFileSync(join(repository, name), name);
-  return { deploy: () => deployPlugin({ repository, workspace }), workspace, target, dist, manifest };
+  return { deploy: () => deployPlugin({ repository, workspace }), repository, workspace, target, dist, manifest };
 }
 
 test("install and update only the plugin runtime, icon, readmes and project license", (t) => {
@@ -47,6 +47,21 @@ test("install and update only the plugin runtime, icon, readmes and project lice
   deploy();
   assert.equal(readFileSync(join(target, "index.js"), "utf8"), "next build");
   assert.equal(readFileSync(join(target, "settings.json"), "utf8"), "private");
+});
+
+test("install README images without following a screenshots junction", (t) => {
+  const { deploy, repository, workspace, target, dist } = fixture(t);
+  const image = "screenshots/uploads-en.png";
+  mkdirSync(join(repository, "screenshots"));
+  writeFileSync(join(repository, image), readFileSync(join(dist, "icon.png")));
+  writeFileSync(join(repository, "README.md"), `![Uploads](${image})`);
+  mkdirSync(target, { recursive: true });
+  symlinkSync(join(workspace, "conf"), join(target, "screenshots"), "junction");
+  assert.throws(deploy, /普通目录/);
+  assert.ok(!existsSync(join(workspace, "conf/uploads-en.png")));
+  rmSync(join(target, "screenshots"));
+  deploy();
+  assert.deepEqual(readFileSync(join(target, image)), readFileSync(join(repository, image)));
 });
 
 test("an older local installation without a repository URL can be upgraded", (t) => {
