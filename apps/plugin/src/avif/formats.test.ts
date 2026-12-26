@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { expect, it } from "vitest";
 import { isStillAvif, sourceFormat } from "./formats";
 
@@ -39,6 +40,31 @@ it("allows a single P3 profile on a still PNG without conflicting sRGB metadata"
   const srgb = "000000017352474200aece1ce9";
   for (const chunks of [iccp + iccp, srgb + iccp, iccp + srgb, iccp + "000000086163544c0000000200000000f38d9370"]) {
     expect(await sniff(png(chunks))).toBe(false);
+  }
+});
+
+function pngChunk(kind: string, payload = "fixture") {
+  const data = new TextEncoder().encode(kind + payload);
+  return (data.length - 4).toString(16).padStart(8, "0") +
+    Array.from(data, value => value.toString(16).padStart(2, "0")).join("") +
+    crc32(data).toString(16).padStart(8, "0");
+}
+
+it("accepts unknown PNG ancillary chunks on either side of the image data", async () => {
+  const credentials = pngChunk("caBX");
+  const custom = pngChunk("vpAg");
+  expect(await sniff(signature + rgb + credentials + rgbData + custom + end)).toBe(true);
+  expect(await sniff(signature + rgba + custom + rgbaData + credentials + end)).toBe(true);
+  const damaged = credentials.slice(0, -2) + (credentials.endsWith("00") ? "01" : "00");
+  expect(await sniff(signature + rgb + damaged + rgbData + end)).toBe(false);
+  expect(await sniff(signature + rgb + rgbData + custom + rgbData + end)).toBe(false);
+});
+
+it("keeps critical, malformed and display-sensitive chunks out even beside unknown PNG metadata", async () => {
+  for (const kind of ["QZXX", "ab1X", "abcd", "aBC1", "1BCd", "acTL", "fcTL", "fdAT",
+    "cICP", "mDCV", "cLLI", "tRNS", "sTER"]) {
+    const png = signature + rgb + pngChunk("caBX") + pngChunk(kind) + rgbData + end;
+    expect(await sniff(png), kind).toBe(false);
   }
 });
 

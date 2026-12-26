@@ -120,12 +120,16 @@ async function png(data: DataView<ArrayBuffer>) {
       case "iCCP":
         if (seen.has("sRGB") || !await pngProfile(new Uint8Array(data.buffer, data.byteOffset + start, size))) return false;
         break;
-      case "eXIf": case "pHYs": case "tIME": case "bKGD":
-      case "tEXt": case "zTXt": case "iTXt":
-        break;
-      default:
-        // Includes APNG chunks and HDR signaling.
+      // These ancillary chunks carry animation, HDR, color-key transparency
+      // or stereo layout outside the supported still-image modes.
+      case "acTL": case "fcTL": case "fdAT":
+      case "cICP": case "mDCV": case "cLLI":
+      case "tRNS": case "sTER":
         return false;
+      default:
+        // PNG §5.4: lowercase first byte means ancillary. The reserved
+        // third byte must be uppercase. Only pixels go to the AVIF encoder.
+        if (!/^[a-z][A-Za-z][A-Z][A-Za-z]$/.test(kind)) return false;
     }
   }
   return false;
