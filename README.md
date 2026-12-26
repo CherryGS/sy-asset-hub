@@ -18,28 +18,28 @@ Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github
 
 Asset Hub runs in the desktop app and desktop web interface. **Automatic monthly filing, migration and migration history currently require SiYuan 3.9.1.** On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify the local workspace. Otherwise it uses the SiYuan API.
 
-The controls inside the tab are in Chinese. The labels below match the interface.
-
 ## Browse and reuse files
 
 | View | How to use it |
 | --- | --- |
-| 全部 · All | Search by filename, path or referring document name. Click a column heading to sort. |
-| 文件夹 · Folders | Browse by storage location. Right-click a folder and choose **复制目录路径** to copy the path. |
-| 文档 · Documents | Expand a document to see its attachments. A file can appear under several documents. |
-| 重复 · Duplicates | Run **检查 → 检查重复文件** first, then compare copies with identical content. |
+| **All** | Search by filename, path or the name of a document that uses the file. Click a column heading to sort. |
+| **Folders** | Browse by storage location. To copy a folder’s path, right-click it and choose **Copy folder path**. |
+| **Documents** | Expand a document to see its attachments. A file can appear under several documents. |
+| **Duplicates** | Choose **Check → Check for duplicates**, then compare files with identical content. |
 
-In any view, open **筛选** to filter by file status, type, extension, size, modification date, folder, reference status, source or notebook. For example, paste `assets/2026` into **存放目录** and select **包含子目录** to include every month under that folder.
+In any view, open **Filters** to narrow the list by file status, type, extension, size, modification date, folder, reference status, source or notebook. For example, paste `assets/2026` into **Folder** and select **Include subfolders** to see files from every month that year.
 
-- **Preview a file.** Hover over its icon to preview supported local images, PDFs, audio, video or text excerpts. Right-click and choose **属性** to see file details.
-- **Insert an existing file into a note.** Select a file, press `Ctrl+C` or choose **复制为资源引用**, then paste into the editor. Hold `Ctrl` or `⌘` while clicking to select several files. To insert a plain link even for an image, choose **复制 Markdown 链接**.
-- **Start from a note.** Right-click an image or attachment link in the editor. Under **资源中心**, choose **定位文件** to locate it, **属性** for details, or **查询此文件的引用** to find its references.
+- **Preview a file.** Hover over its icon to preview supported local images, PDFs, audio, video or text excerpts. Right-click the file and choose **Properties** for details.
+- **Insert an existing file into a note.** Select a file, press `Ctrl+C` or right-click and choose **Copy asset reference**, then paste into the editor. Hold `Ctrl` or `⌘` while clicking to select several files. To insert a link to an image without embedding it, choose **Copy Markdown link**.
+- **Start from a note.** Right-click an image or attachment link in the editor. Open the **Asset Hub** submenu and choose **Locate file**, **Properties** or **Check references to this file**.
 
 ## Find references
 
-Select one or more files and click **查询引用** in the right pane. Use **引用线索** on the toolbar to reopen the pane. Alternatively, open **检查** and choose **当前文件** (current file), **已选文件** (selection) or **全部资源** (all assets).
+Select one or more files and click **Check** in the **References** pane on the right. If the pane is hidden, click **Reference hints** on the toolbar to reopen it.
 
-**刷新** refreshes the file list and index hints. A manual query checks saved document bodies, title images and ordinary databases across open and closed ordinary notebooks. Encrypted notebooks are listed separately and excluded. A single database value counts once even when several notes embed it.
+You can also open the **Check** menu on the toolbar and choose **Current file**, **Selected files** or **All assets**.
+
+**Refresh** updates only the file list and reference hints from SiYuan’s index. A manual check examines saved document content, title images and standard databases across both open and closed notebooks. Asset Hub lists encrypted notebooks separately and excludes them from the check. A database value counts once even if several notes embed it.
 
 | Reference count | Meaning |
 | --- | --- |
@@ -47,18 +47,18 @@ Select one or more files and click **查询引用** in the right pane. Use **引
 | `≥3` | Three references were confirmed, but some sources could not be checked. |
 | `—` | No count is available yet. |
 
-Hover over the count to see when the query ran. **历史** indicates an earlier result. Each file path has its own count, even when two files have identical content.
+Hover over a count to see when the check ran. A count prefixed with **Last:** comes from an earlier check. Each file path has its own count, even when two files have identical content.
 
 ## Check for unused, missing or duplicate files
 
-These actions in **检查** cover the workspace regardless of the current search or filters. If **应用最新检查结果** appears, click it to update the list with the latest results.
+The following actions in the **Check** menu ignore the current search and filters. If **Apply latest results** appears, click it to update the list.
 
 | Goal | Steps |
 | --- | --- |
-| Find files with no direct references | Run **全部资源**, then select **筛选 → 引用状态 → 无引用**. Only complete checks with zero references qualify. |
-| Find references to missing files | Use **快速检查缺失** for leads in open notebooks, or **完整检查缺失** to include closed ordinary notebooks and databases. Filter by **文件状态 → 缺失**. |
-| Check references and missing files together | Run **检查引用与缺失**. Select a missing item to see its references in the right pane. **未确定** means the file’s presence could not be established. |
-| Compare local copies | Run **检查重复文件** and open **重复**. When a filter matches one copy, the entire group stays visible. Copies marked **仅供对比** are excluded from batch selection. Results last for the plugin session. |
+| Find files with no direct references | Choose **All assets**, then select **Filters → References → Unreferenced**. Only files with a complete check and zero references qualify. |
+| Find references to missing files | Choose **Quick missing file check** for leads in open notebooks or **Full missing file check** to include closed unencrypted notebooks and databases. Then select **Filters → File status → Missing**. |
+| Check references and missing files together | Choose **Check references and missing files**. Select a missing item to see its references in the right pane. **Unknown** means Asset Hub could not verify whether the file exists. |
+| Compare local copies | Choose **Check for duplicates** and open **Duplicates**. When a filter matches one copy, the entire group stays visible. Copies marked **Compare only** are excluded from batch selection. Results last for the plugin session. |
 
 Checks never delete, merge or rewrite files. **A zero count does not establish that a file is safe to delete.** Keep SiYuan’s internal files, including `assets/ocr-texts.json` for OCR results and `assets/android-notification-texts.txt` for Android keep-alive notifications.
 
@@ -72,14 +72,14 @@ When you paste, drop or pick a file in the editor, Asset Hub tries to place new 
 
 Migration moves originals and rewrites references. **Save your notes, finish syncing, then pause editing and synchronization on other devices.** Try one file first. Allow extra disk space roughly equal to the size of the selected files.
 
-1. **Choose the scope.** Right-click a file and choose **按月迁移此文件** to preview that file alone. For a batch, choose **迁移全部** in the plugin settings. The default scope is the root of `data/assets/`. Enable **包含子文件夹** to include manually organized folders and older daily folders. List filters do not limit the batch.
+1. **Choose the scope.** Right-click a file and choose **Migrate by month** to preview that file alone. For a batch, open the plugin settings. By default, Asset Hub checks only the root of `data/assets/`. To include manually organized folders and older daily folders, enable **Include subfolders** before clicking **Migrate all**. List filters do not limit the batch.
 2. **Review the paths.** The trailing SiYuan ID determines the year and month. For example, `assets/draft-20240528153000-abc1234.png` moves to `assets/2024/05/draft-20240528153000-abc1234.png`. Files already in place need no migration. The preview explains skips such as invalid IDs, destination conflicts, incomplete reference checks and associated OCR or annotation data.
-3. **Review your selection.** Files with zero references are unchecked by default. Encrypted notebooks, external programs and links inside attachments may still rely on old paths. For nested files, **清理空目录** is on by default. It moves folders emptied by this migration and their newly empty parents into the batch backup. Clear it to preserve the folder structure.
-4. **Confirm the migration.** Asset Hub compares copies with the originals byte for byte before rewriting references and again before backing up originals. **停止迁移** waits for submitted work to finish. This can include up to 16 files, the entire reference rewrite or up to four folders at the same depth. Stopping does not undo submitted changes.
+3. **Review your selection.** Files with zero references are unchecked by default. Encrypted notebooks, external programs and links inside attachments may still rely on old paths. For nested files, **Clean up empty folders** is on by default. It moves folders emptied by this migration and their newly empty parents into the batch backup. Clear it to preserve the folder structure.
+4. **Confirm the migration.** Asset Hub compares copies with the originals byte for byte before rewriting references and again before backing up originals. If you click **Stop migration**, Asset Hub waits for work already submitted to finish. This can include up to 16 files, the entire reference rewrite or up to four folders at the same depth. Stopping does not undo submitted changes.
 
 ### Read reports and locate backups
 
-Choose **查看报告** to read the report or **复制报告路径** to copy its path. To revisit a batch, open **迁移历史** in the plugin settings. Reports include real filenames and paths. Review them before sharing.
+When migration finishes, choose **View report** or **Copy report path**. To revisit a batch, open **Migration history** in the plugin settings. Reports include real filenames and paths. Review them before sharing.
 
 Each batch has its own `asset-hub-backups/<batch>/` folder at the workspace root on the device running the kernel. **Backups stay outside SiYuan’s built-in sync.** New paths, reference changes and removal of old paths sync normally. If you use a remote web client, use the copied path on the kernel host.
 
@@ -87,7 +87,7 @@ Each batch has its own `asset-hub-backups/<batch>/` folder at the workspace root
 - `manifest.json` lists the planned paths for each file. The `progress/` folder contains execution records. Large batches may use numbered subfolders.
 - `originals/` contains backed-up files and `empty-folders/` contains moved directories. Interrupted operations can leave copies in `stage/` or at the destination.
 
-If an older or interrupted batch has no report, choose **重建报告** in history. For incomplete records, first confirm the batch has stopped on all clients. Reconstruction uses the surviving records. It never repeats the migration, checks live files or replaces an existing report.
+If an older or interrupted batch has no report, choose **Rebuild report** in **Migration history**. For incomplete records, first confirm the batch has stopped on all clients. Reconstruction uses the surviving records. It never repeats the migration, checks live files or replaces an existing report.
 
 For unresolved operations, keep the backups and staged files. Compare the report, SiYuan history and later batches with the source files, destinations and current references. Copying an original back alone cannot restore its references.
 
