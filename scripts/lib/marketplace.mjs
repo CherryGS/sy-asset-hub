@@ -36,7 +36,7 @@ function readAsset(directory, name) {
   return readFileSync(path);
 }
 
-export function packagePlugin({ repository, distribution, expectedManifest, expectedPackage, runtimeNotices, tag }) {
+export function readPluginBuild({ repository, distribution, expectedManifest, expectedPackage, tag }) {
   assert.ok(lstatSync(distribution).isDirectory(), "Expected a local build directory");
   // The stylesheet lives in the JS bundle and is mounted in a ShadowRoot.
   // Never copy a whole working directory or a previous archive into the ZIP.
@@ -49,6 +49,12 @@ export function packagePlugin({ repository, distribution, expectedManifest, expe
   assert.deepEqual(manifest, expectedManifest, "Rebuild after changing plugin.json");
   validateMarketplaceManifest(manifest, expectedPackage, tag);
   for (const name of docs) entries[name] = readAsset(repository, name);
+  return entries;
+}
+
+export function packagePlugin(options) {
+  const { distribution, runtimeNotices } = options;
+  const entries = readPluginBuild(options);
   assert.ok(runtimeNotices.trim(), "Missing third-party notices");
   entries["third-party-runtime.txt"] = Buffer.from(runtimeNotices);
 
@@ -63,7 +69,7 @@ export function packagePlugin({ repository, distribution, expectedManifest, expe
   assert.ok(!stat || (stat.isFile() && stat.nlink === 1), "Invalid package.zip output");
   writeFileSync(path, archive);
   return {
-    path, version: manifest.version, files: Object.keys(entries), bytes: archive.length,
+    path, version: options.expectedManifest.version, files: Object.keys(entries), bytes: archive.length,
     sha256: createHash("sha256").update(archive).digest("hex"),
   };
 }

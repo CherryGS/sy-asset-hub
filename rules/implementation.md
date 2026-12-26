@@ -7,7 +7,9 @@ Run these from the workspace root.
 - `pnpm install --frozen-lockfile` installs the locked dependencies.
 - `pnpm dev` watches the plugin and rebuilds its local output.
 - `pnpm lint`, `pnpm typecheck`, and `pnpm test` check the workspace.
-- `pnpm build` creates the plugin files in `apps/plugin/dist/`.
+- `pnpm build:artifacts` builds only in `apps/plugin/dist/`. Root `pnpm build`
+  also deploys to the local SiYuan workspace. Checks, packaging and publishing
+  must use the build-only command and never update a live workspace.
 
 See the scripts in the root and member `package.json` files for other commands.
 
