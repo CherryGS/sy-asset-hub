@@ -6,6 +6,7 @@ import { mountTab } from './tab'
 import { UsageService } from './usage'
 import { editorMenus } from './editor'
 import { managedFiles, reference } from './managedFile'
+import topBarIcon from './topBarIcon.svg?raw'
 
 const tabType = 'asset-hub'
 const tabIcon = 'iconFolder'
@@ -75,8 +76,9 @@ export default class AssetHubPlugin extends Plugin {
     })
     const openAssetHub = () => { void open() }
     this.addCommand({ langKey: 'openAssetHub', langText: displayName, callback: openAssetHub })
+    this.addIcons(topBarIcon)
     this.addTopBar({
-      id: tabType, position: 'right', icon: tabIcon, title: displayName, callback: openAssetHub,
+      id: tabType, position: 'right', icon: 'iconSyAssetHub', title: displayName, callback: openAssetHub,
     })
   }
 
