@@ -2,6 +2,17 @@ import type { Asset, Group, Mode } from './assets'
 
 export type Row = { key: string; group: Group; depth: number; file?: Asset }
 
+export function revealOffset(rows: Row[], offsets: number[], path: string, top: number, height: number) {
+  let nearest: number | undefined
+  for (const [i, row] of rows.entries()) {
+    if (row.file?.path !== path) continue
+    if (offsets[i] >= top && offsets[i + 1] <= top + height) return top
+    const center = Math.max(0, (offsets[i] + offsets[i + 1] - height) / 2)
+    if (nearest == null || Math.abs(center - top) < Math.abs(nearest - top)) nearest = center
+  }
+  return nearest
+}
+
 export function layout(groups: Group[], mode: Mode, collapsed: ReadonlySet<string>) {
   const rows: Row[] = []
   const offsets = [0]

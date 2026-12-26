@@ -1,8 +1,11 @@
 import { Fragment, useLayoutEffect, useMemo, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 import type { Group, Mode } from './assets'
-import { layout, mountedRanges, rowWindow, type Row } from './rows'
+import { layout, mountedRanges, revealOffset, rowWindow, type Row } from './rows'
+import type { Reveal } from './editor'
 
-export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow, onScroll, onCopy, children }: {
+export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow, onScroll, onCopy, children, reveal, onRevealed }: {
+  reveal?: Reveal
+  onRevealed?: () => void
   groups: Group[]
   mode: Mode
   collapsed: Set<string>
@@ -29,6 +32,15 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
     return () => observer.disconnect()
   }, [list, rows])
   const { start, end } = rowWindow(offsets, top, height)
+  useLayoutEffect(() => {
+    if (!reveal || reveal.signal.aborted || !height) return
+    const node = list.current!
+    const offset = revealOffset(rows, offsets, reveal.file.path, node.scrollTop, height)
+    if (offset == null) return
+    node.scrollTo({ top: offset })
+    setTop(node.scrollTop)
+    onRevealed?.()
+  }, [list, reveal, rows, offsets, height, onRevealed])
   const visible = rowWindow(offsets, top, height, 0)
   useLayoutEffect(() => {
     const ordered = rows.slice(visible.start, end).concat(rows.slice(start, visible.start))

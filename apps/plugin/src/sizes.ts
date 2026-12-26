@@ -59,6 +59,7 @@ export function sizeQueue(read = metadata) {
   return {
     append(files: FileInfo[]) {
       for (const file of files) {
+        if (inventory.has(file.path)) continue
         inventory.set(file.path, file)
         remaining.push(file.path)
       }

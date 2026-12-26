@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import type { Inbox, Reveal } from './editor'
 import { catalog, type Database, type FileInfo, type Hint } from './assets'
 import { indexedDatabases, indexedLocations, inventory } from './workspace'
 import { sizeQueue } from './sizes'
@@ -7,14 +8,35 @@ import { dailyFolder } from './dailyImport'
 type Listing = { files: FileInfo[]; partial: boolean; reading?: boolean } | 'loading' | 'failed'
 type Index<T> = { items: T[]; partial: boolean }
 
-export function useWorkspace() {
+// Inventory snapshots are cumulative. A targeted read can precede, overlap,
+// or follow any snapshot, including a failed root read.
+export function workspaceFiles() {
+  const files = new Map<string, FileInfo>()
+  let seen = 0
+  return {
+    merge(batch: FileInfo[], snapshot = false) {
+      const incoming = snapshot ? batch.slice(seen) : batch
+      if (snapshot) seen = batch.length
+      for (const file of incoming) {
+        if (!files.has(file.path)) files.set(file.path, file)
+      }
+      return [...files.values()]
+    },
+  }
+}
+
+export function useWorkspace(inbox: Inbox) {
+  const [reveal, setReveal] = useState<Reveal>()
   const [sizes, setSizes] = useState(() => sizeQueue())
+  const [settled, setSettled] = useState(false)
   const [indexedAt, setIndexedAt] = useState(Date.now)
   const [listing, setListing] = useState<Listing>('loading')
   const [index, setIndex] = useState<Index<Hint>>()
   const [databases, setDatabases] = useState<Index<Database>>()
   useLayoutEffect(() => () => sizes.dispose(), [sizes])
   function reload() {
+    setReveal(undefined)
+    setSettled(false)
     setListing('loading')
     setIndex(undefined)
     setDatabases(undefined)
@@ -22,20 +44,33 @@ export function useWorkspace() {
     setSizes(sizeQueue())
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const request = new AbortController()
     const { signal } = request
-    let seen = 0
+    const files = workspaceFiles()
+    let snapshot: Exclude<Listing, string> = { files: [], partial: true, reading: true }
     function update(data: Exclude<Listing, string>) {
       if (signal.aborted) return
-      sizes.append(data.files.slice(seen))
-      seen = data.files.length
-      setListing(data)
+      const merged = files.merge(data.files, true)
+      sizes.append(merged.slice(snapshot.files.length))
+      snapshot = { ...data, files: merged }
+      setListing(snapshot)
     }
+    const disconnect = inbox.connect((incoming, target) => {
+      const merged = files.merge(incoming)
+      if (merged.length !== snapshot.files.length) {
+        sizes.append(merged.slice(snapshot.files.length))
+        snapshot = { ...snapshot, files: merged }
+        setListing(snapshot)
+      }
+      if (target && !target.signal.aborted) setReveal(target)
+    })
     inventory(signal, files => update({ files, partial: true, reading: true }), dailyFolder(new Date())).then(data => {
       update(data)
     }).catch(() => {
-      if (!signal.aborted) setListing('failed')
+      if (signal.aborted) return
+      snapshot = { ...snapshot, reading: false }
+      setListing(snapshot.files.length ? snapshot : 'failed')
     })
     indexedLocations(signal).then(rows => {
       if (!signal.aborted) setIndex(rows)
@@ -47,8 +82,11 @@ export function useWorkspace() {
     }).catch(() => {
       if (!signal.aborted) setDatabases({ items: [], partial: true })
     })
-    return () => request.abort()
-  }, [sizes])
+    return () => {
+      disconnect()
+      request.abort()
+    }
+  }, [sizes, inbox])
 
   const base = useMemo(() => catalog(
     typeof listing === 'string' ? [] : listing.files,
@@ -57,8 +95,10 @@ export function useWorkspace() {
   const measured = useSyncExternalStore(sizes.subscribe, sizes.progress)
   const loading = listing === 'loading' || (typeof listing === 'object' && !!listing.reading)
   const complete = !loading && measured === base.length
-  // Only commit metadata to membership, sort order and grouping once.
-  const assets = useMemo(() => complete ? base.map(sizes.merge) : base, [base, complete, sizes])
+  if (complete && !settled) setSettled(true)
+  // After the first scan retain existing measurements while new files queue.
+  // Otherwise a single arrival could temporarily undo an entire size filter.
+  const assets = useMemo(() => complete || settled ? base.map(sizes.merge) : base, [base, complete, settled, sizes])
   const waiting = loading || !index || !databases
   const message = loading ? '正在读取资源…' : listing === 'failed' ? '资源目录读取失败，请刷新重试'
     : listing.partial ? '部分目录或文件未读取' : ''
@@ -67,5 +107,5 @@ export function useWorkspace() {
     !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
   ].filter(Boolean).join(' · ')
   const partial = typeof listing === 'string' || listing.partial
-  return { assets, sizes, measured, complete, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload }
+  return { assets, sizes, measured, complete, settled, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, reveal, setReveal }
 }

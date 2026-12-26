@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import type { App } from 'siyuan'
 import { Browser } from './Browser'
+import { tabInbox } from './editor'
 import type { UsageService } from './usage'
 import styles from './index.css?inline'
 
@@ -15,10 +16,14 @@ export function mountTab(panel: Element, title: string, app: App, usage: UsageSe
   panel.append(host)
 
   const root = createRoot(container)
-  root.render(<Browser title={title} app={app} usage={usage} />)
+  const inbox = tabInbox()
+  root.render(<Browser title={title} app={app} usage={usage} inbox={inbox} />)
 
-  return () => {
-    root.unmount()
-    host.remove()
+  return {
+    send: inbox.send,
+    unmount() {
+      root.unmount()
+      host.remove()
+    },
   }
 }

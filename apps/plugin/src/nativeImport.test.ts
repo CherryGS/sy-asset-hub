@@ -19,7 +19,8 @@ function setup(supported = true) {
   const on = vi.fn()
   const off = vi.fn()
   const notify = vi.fn()
-  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify)
+  const arrived = vi.fn()
+  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify, arrived)
   const before = on.mock.calls[0][1]
   const upload: NonNullable<IProtyle['options']['upload']> = {
     url: '/upload', fieldName: 'file[]', extraData: { custom: 'keep' },
@@ -51,7 +52,7 @@ function setup(supported = true) {
     expect(before({ detail })).toBeUndefined()
     expect(complete).toBeTypeOf('function')
     return {
-      decision, controller,
+      decision, controller, complete,
       async finish(path = daily, status: IAssetUploadResult['status'] = 'success') {
         complete({ requestId: 'test', status, input: detail.input, acceptedInput: detail.input,
           succFiles: [{ index: 0, name: 'x', path }] })
@@ -63,7 +64,7 @@ function setup(supported = true) {
     upload.validate?.(files)
     return upload.extraData
   }
-  return { start, form, upload, editor, notify, box, block, directories, fetch, stop, off, before }
+  return { start, form, upload, editor, notify, arrived, box, block, directories, fetch, stop, off, before }
 }
 
 beforeEach(() => {
@@ -269,6 +270,25 @@ it('honors host abort without completion, and preserves another validator', asyn
   upload.validate = custom
   await request.finish()
   expect(upload.validate).toBe(custom)
+})
+
+it('publishes actual successes, including reuse and partial batches, only for verified editor destinations', async () => {
+  const { start, arrived, box } = setup()
+  const input = { kind: 'files' as const, files: [x, x, x, y] }
+  const request = start({ input })
+  await request.decision
+  const reused = 'assets/old/x.png'
+  request.complete({ requestId: 'test', status: 'partial', input, acceptedInput: input,
+    succFiles: [daily, reused, daily].map((path, index) => ({ index, path, name: x.name })),
+    failedFiles: [{ index: 3, name: x.name, error: 'failed' }] })
+  await vi.advanceTimersByTimeAsync(0)
+  for (const status of ['failed', 'canceled', 'success'] as const) {
+    const upload = start({ input: local })
+    await upload.finish(reused, status)
+  }
+  box.encrypted = true
+  await start().finish()
+  expect(arrived.mock.calls).toEqual([[[daily, reused]], [[reused]]])
 })
 
 it('recognizes only exact pre-existing regular files on the checked route as reused', async () => {

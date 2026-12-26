@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
+import { checkRequested, type Inbox, type Reveal } from './editor'
+import { expandTarget, revealConditions } from './reveal'
 import type { SizeQueue } from './sizes'
 import { VirtualRows } from './VirtualRows'
 import type { Row } from './rows'
@@ -44,8 +46,9 @@ function readPane() {
   return { open: true, width: 262 }
 }
 
-export function Browser({ app, title, usage }: { app: App; title: string; usage: UsageService }) {
-  const { assets, sizes, measured, complete, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt } = useWorkspace()
+export function Browser({ app, title, usage, inbox }: { app: App; title: string; usage: UsageService; inbox: Inbox }) {
+  const { assets, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
+    reveal, setReveal } = useWorkspace(inbox)
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
   useEffect(() => {
     const request = new AbortController()
@@ -106,12 +109,12 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
       ? assets.filter(file => matchesUsage(file, data.get(file.path), indexedAt, filters)) : assets
     // Until all sizes settle, keep browsing with the other conditions. Treating
     // pending reads as unknown would hide matches and discard selections.
-    const active = pendingSizes ? { ...filters, minimum: '', maximum: '', unknownSize: false } : filters
+    const active = pendingSizes && !settled ? { ...filters, minimum: '', maximum: '', unknownSize: false } : filters
     return results(forBrowsing(candidates, data, docs), search, active, sort, asc, file => {
       const checked = data.get(file.path)
       return outdatedZero(byPath.get(file.path)!, checked, indexedAt) ? undefined : knownCount(checked)
     })
-  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc, pendingSizes])
+  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc, pendingSizes, settled])
   const files = useMemo(() => project(applied), [project, applied])
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
   const selected = useMemo(() => orderedSelection(grouped, selection).map(file => ({
@@ -150,15 +153,16 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
     return bytes(sum)
   }, [counted, sizes, measured, loading, pendingSizes])
 
-  if (!waiting && selection.size !== selected.length) setSelection(retainSelection(files, selection))
+  if (!waiting && !(settled && pendingSizes) && selection.size !== selected.length) setSelection(retainSelection(files, selection))
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 525))
     observer.observe(root.current!)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => {
-    list.current?.scrollTo(0, 0)
-  }, [search, filters, sort, asc, mode, sizes, pendingSizes])
+  const resetScroll = useEffectEvent(() => {
+    if (!reveal) list.current?.scrollTo(0, 0)
+  })
+  useLayoutEffect(() => resetScroll(), [search, filters, sort, asc, mode, sizes])
   useLayoutEffect(() => () => opening.current?.abort(), [sizes])
 
   function dismiss() {
@@ -190,6 +194,41 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
 
   function details(file: Asset) {
     setPopup({ kind: 'properties', file, x: 0, y: 0 })
+  }
+  const [shown, setShown] = useState<Reveal>()
+  const target = reveal && !reveal.signal.aborted && byPath.get(reveal.file.path)
+  const needSize = target && sizeFilter && !sizes.get(target.path) ? target : undefined
+  useLayoutEffect(() => {
+    if (needSize) void sizes.resolve(needSize)
+  }, [needSize, sizes])
+  if (reveal && target && shown === reveal) {
+    const expanded = expandTarget(grouped, mode, target.path, collapsed)
+    if (collapsed !== expanded) setCollapsed(expanded)
+  } else if (reveal && target && !needSize && !(waiting && (search || hasUsageFilters(filters)))) {
+    const file = sizes.merge(target)
+    const [browsing] = forBrowsing([file], applied, docs)
+    const conditions = revealConditions(file, browsing, filters, search, applied.get(file.path), indexedAt)
+    setFilters(conditions.filters)
+    setSearch(conditions.search)
+    setSelection(new Set([file.path]))
+    setPopup(reveal.action === 'properties' ? { kind: 'properties', file, x: 0, y: 0 } : undefined)
+    if (reveal.action === 'check') {
+      setOverlay(true)
+      if (!narrow) setPane({ ...pane, open: true })
+    }
+    setShown(reveal)
+  }
+  const onShown = useEffectEvent((request: Reveal) => {
+    window.clearTimeout(timer.current)
+    opening.current?.abort()
+    checkRequested(request, usage, byPath.keys(), partial, showMessage)
+  })
+  useLayoutEffect(() => {
+    if (shown) onShown(shown)
+  }, [shown])
+
+  function stopReveal() {
+    if (reveal) setReveal(undefined)
   }
   async function copyLinks(targets: Asset[], inlineImages: boolean, clipboard?: DataTransfer) {
     if (!targets.length) return
@@ -297,7 +336,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
       </div>
   }
 
-  return <main ref={root} aria-label={title}>
+  return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
     <nav>
       {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
         aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{label}</span></button>)}
@@ -325,6 +364,7 @@ export function Browser({ app, title, usage }: { app: App; title: string; usage:
           }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
         </div>
         <VirtualRows list={list} groups={grouped} mode={mode} collapsed={collapsed} renderRow={renderRow} onWindow={sizes.window}
+          reveal={shown === reveal ? reveal : undefined} onRevealed={waiting || pendingSizes ? undefined : stopReveal}
           onCopy={event => {
             if (!selected.length) return
             event.preventDefault()

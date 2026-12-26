@@ -29,7 +29,8 @@ async function checkScope(editor: IProtyle, folder: string | undefined, abort: A
   }
 }
 
-export function listenForImports(bus: EventBus, supported: () => boolean, notify: (text: string) => void) {
+export function listenForImports(bus: EventBus, supported: () => boolean, notify: (text: string) => void,
+  arrived?: (paths: string[]) => void) {
   const pending = new Set<Pending>()
   const lifecycle = new AbortController()
   function before({ detail }: CustomEvent<Detail>) {
@@ -89,6 +90,11 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
         const confirmed = directed && typeof destination === 'object' ? destination : undefined
         const message = importNotice(result, confirmed?.folder, confirmed?.existing)
         if (message) notify(message)
+        if (destination !== 'unknown' && (result.status === 'success' || result.status === 'partial')) {
+          const failed = new Set(result.failedFiles?.map(file => file.index))
+          const paths = new Set(result.succFiles?.filter(file => !failed.has(file.index)).map(file => file.path))
+          if (paths.size) arrived?.([...paths])
+        }
       })
     })
     if (!scope || !eligible || input.kind !== 'files' || !isolated || !options) return

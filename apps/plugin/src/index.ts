@@ -2,29 +2,53 @@ import { getFrontend, openTab, Plugin, showMessage } from 'siyuan'
 import { listenForImports } from './nativeImport'
 import { mountTab } from './tab'
 import { UsageService } from './usage'
+import { editorMenus } from './editor'
+import { managedFiles, reference } from './managedFile'
 
 const tabType = 'asset-hub'
 
 export default class AssetHubPlugin extends Plugin {
-  private readonly tabs = new Map<Element, () => void>()
+  private readonly tabs = new Map<Element, ReturnType<typeof mountTab>>()
+  private stopMenus?: () => void
+  private readonly arrivals = new Set<AbortController>()
   private usage?: UsageService
   private stopImports?: () => void
 
   onload() {
+    const { tabs, displayName, app, arrivals } = this
+    // SiYuan restores missing custom data as {} and compares it when reusing tabs.
+    const open = () => openTab({
+      app, custom: { id: this.name + tabType, icon: 'iconFolder', title: displayName, data: {} },
+    })
+    this.stopMenus = editorMenus(this.eventBus, async request => {
+      const tab = await open()
+      const mounted = tab && tabs.get(tab.panelElement)
+      if (!mounted || request.signal.aborted) return false
+      mounted.send([request.file], request)
+      return true
+    }, showMessage)
     this.stopImports = listenForImports(this.eventBus, () =>
       window.siyuan.config?.system.kernelVersion === '3.9.1' &&
-      ['desktop', 'desktop-window', 'browser-desktop'].includes(getFrontend()), showMessage)
-    const { tabs, displayName, app } = this
+      ['desktop', 'desktop-window', 'browser-desktop'].includes(getFrontend()), showMessage, paths => {
+        if (!tabs.size) return
+        const targets = paths.map(reference).filter(target => !!target)
+        const request = new AbortController()
+        arrivals.add(request)
+        void managedFiles(targets, request.signal).then(files => {
+          if (files.length && !request.signal.aborted) for (const tab of tabs.values()) tab.send(files)
+        }).finally(() => arrivals.delete(request))
+      })
     const usage = this.usage = new UsageService()
     this.addTab({
       type: tabType,
       init() {
-        tabs.get(this.element)?.()
+        tabs.get(this.element)?.unmount()
         tabs.set(this.element, mountTab(this.element, displayName, app, usage))
       },
       destroy() {
-        tabs.get(this.element)?.()
+        tabs.get(this.element)?.unmount()
         tabs.delete(this.element)
+        if (!tabs.size) for (const request of arrivals) request.abort()
       },
     })
 
@@ -44,20 +68,19 @@ export default class AssetHubPlugin extends Plugin {
       langKey: 'openAssetHub',
       langText: displayName,
       callback: () => {
-        void openTab({
-          app: this.app,
-          custom: { id: this.name + tabType, icon: 'iconFolder', title: displayName },
-        })
+        void open()
       },
     })
   }
 
   onunload() {
+    this.stopMenus?.()
+    for (const request of this.arrivals) request.abort()
     this.stopImports?.()
     this.stopImports = undefined
     this.usage?.dispose()
     this.usage = undefined
-    for (const unmount of this.tabs.values()) unmount()
+    for (const tab of this.tabs.values()) tab.unmount()
     this.tabs.clear()
   }
 }
