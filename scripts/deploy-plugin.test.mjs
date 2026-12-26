@@ -29,14 +29,14 @@ function fixture(t) {
   writeFileSync(join(dist, "plugin.json"), manifest);
   writeFileSync(join(dist, "index.js"), "new bundle");
   writeFileSync(join(dist, "package.zip"), "do not copy");
-  for (const name of ["README.md", "README_zh_CN.md"]) writeFileSync(join(repository, name), name);
+  for (const name of ["README.md", "README_zh_CN.md", "LICENSE"]) writeFileSync(join(repository, name), name);
   return { deploy: () => deployPlugin({ repository, workspace }), workspace, target, dist, manifest };
 }
 
-test("install and update only the plugin runtime and readmes", (t) => {
+test("install and update only the plugin runtime, readmes and project license", (t) => {
   const { deploy, target, dist, manifest } = fixture(t);
   assert.equal(deploy(), target);
-  assert.deepEqual(readdirSync(target).sort(), ["README.md", "README_zh_CN.md", "index.js", "plugin.json"]);
+  assert.deepEqual(readdirSync(target).sort(), ["LICENSE", "README.md", "README_zh_CN.md", "index.js", "plugin.json"]);
   assert.deepEqual(readFileSync(join(target, "plugin.json")), manifest);
   writeFileSync(join(target, "settings.json"), "private");
   writeFileSync(join(dist, "index.js"), "next build");

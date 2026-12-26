@@ -48,7 +48,7 @@ export function readPluginBuild({ repository, distribution, expectedManifest, ex
   const manifest = JSON.parse(entries["plugin.json"].toString("utf8"));
   assert.deepEqual(manifest, expectedManifest, "Rebuild after changing plugin.json");
   validateMarketplaceManifest(manifest, expectedPackage, tag);
-  for (const name of docs) entries[name] = readAsset(repository, name);
+  for (const name of [...docs, "LICENSE"]) entries[name] = readAsset(repository, name);
   return entries;
 }
 

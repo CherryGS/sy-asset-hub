@@ -8,7 +8,7 @@ From the repository root, `pnpm build` builds and **updates the installed plugin
 Use `pnpm build:test` for `E:\Data\SYTest`, or `pnpm build "D:\My Workspace"` to select another existing workspace.
 Pass the workspace root containing `conf` and `data`. Reload SiYuan after deployment and enable Asset Hub on first install.
 
-Deployment updates only `index.js`, `plugin.json` and the two readmes inside `data/plugins/sy-asset-hub`.
+Deployment updates only `index.js`, `plugin.json`, `LICENSE` and the two readmes inside `data/plugins/sy-asset-hub`.
 For a build without installation use `pnpm build:artifacts`. The watch command `pnpm dev` also writes only to the local build directory.
 
 ## Build and rehearse
@@ -21,7 +21,7 @@ pnpm release --current --dry-run
 ```
 
 - `pnpm check` runs lint, type checking, plugin, deployment, packaging and publishing tests, then builds the plugin. Publishing tests use temporary Git repositories and simulate GitHub calls. Checks, packaging and publishing never deploy to a local workspace.
-- `pnpm package` rebuilds and writes `apps/plugin/dist/package.zip`. The archive contains the CommonJS bundle with inline styles, the manifest, both readmes and dependency notices. Running the build again clears the archive.
+- `pnpm package` rebuilds and writes `apps/plugin/dist/package.zip`. The archive contains the CommonJS bundle with inline styles, the manifest, both readmes, the project license and dependency notices. Running the build again clears the archive.
 - To package an existing build after checks, run `pnpm package:artifacts --tag v0.1.0` with the matching tag. Both manifests and the built version must agree.
 - `--dry-run` previews the release plan offline. It skips building, pushing, tagging and GitHub requests. Use `pnpm release --bump patch --dry-run` to preview an increment.
 

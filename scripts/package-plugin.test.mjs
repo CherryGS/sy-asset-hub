@@ -22,6 +22,7 @@ function fixture(t) {
   writeFileSync(join(distribution, "plugin.json"), JSON.stringify(manifest));
   writeFileSync(join(root, "README.md"), "Asset Hub");
   writeFileSync(join(root, "README_zh_CN.md"), "资源中心");
+  writeFileSync(join(root, "LICENSE"), "MIT License\nCopyright Example");
   const build = (overrides) => packagePlugin({
     repository: root, distribution, expectedManifest: manifest, expectedPackage: pkg,
     runtimeNotices: "Library notices", tag: "v" + pkg.version, ...overrides,
@@ -36,10 +37,21 @@ test("the package is deterministic and has only the runtime, docs and notices at
   assert.equal(first.sha256, second.sha256);
   const files = unzipSync(readFileSync(first.path));
   assert.deepEqual(Object.keys(files).sort(), [
-    "README.md", "README_zh_CN.md", "index.js", "plugin.json", "third-party-runtime.txt",
+    "LICENSE", "README.md", "README_zh_CN.md", "index.js", "plugin.json", "third-party-runtime.txt",
   ]);
   assert.deepEqual(JSON.parse(Buffer.from(files["plugin.json"])), manifest);
   assert.equal(Buffer.from(files["README_zh_CN.md"]).toString(), "资源中心");
+  assert.equal(Buffer.from(files.LICENSE).toString(), "MIT License\nCopyright Example");
+  assert.equal(Buffer.from(files["third-party-runtime.txt"]).toString(), "Library notices");
+});
+
+test("a missing project license prevents distribution without replacing the previous archive", (t) => {
+  const { root, build } = fixture(t);
+  const { path } = build();
+  const bytes = readFileSync(path);
+  rmSync(join(root, "LICENSE"));
+  assert.throws(() => build(), /LICENSE/);
+  assert.deepEqual(readFileSync(path), bytes);
 });
 
 test("version mismatches, stale builds and missing assets leave a validated package intact", (t) => {
