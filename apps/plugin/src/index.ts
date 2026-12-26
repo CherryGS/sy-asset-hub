@@ -1,6 +1,7 @@
 import { confirm, fetchSyncPost, getFrontend, hideMessage, openTab, Plugin, Setting, showMessage } from 'siyuan'
 import { enableDesktopReads } from './desktopReads'
 import { listenForImports } from './nativeImport'
+import { uploadPreferences } from './uploadSettings'
 import { conversionActions } from './avif/action'
 import { preferences } from './avif/settings'
 import { pluginSetting } from './migrationSetting'
@@ -35,19 +36,20 @@ export default class AssetHubPlugin extends Plugin {
     setLocale(config?.lang || config?.appearance?.lang)
     const mobile = ['mobile', 'browser-mobile'].includes(getFrontend())
     const supported = () => window.siyuan.config?.system?.kernelVersion === '3.9.1'
-    const [settings, night] = supported() ? await Promise.all([
+    const [settings, night, uploads] = supported() ? await Promise.all([
       preferences(this, showMessage), nightPreferences(this, showMessage),
+      mobile ? undefined : uploadPreferences(this, showMessage),
     ]) : []
     if (this.session !== session) return
     const filters = night && watchNightImages(this, { fetchSyncPost, showMessage }, night)
     this.stopNightImages = filters?.stop
     this.refreshPreferences = async () => {
-      await Promise.all([settings?.refresh(), night?.refresh()])
+      await Promise.all([settings?.refresh(), night?.refresh(), uploads?.refresh()])
     }
     if (mobile) {
       if (settings) {
         this.setting = pluginSetting(Setting, showMessage, settings, undefined, night)
-        this.stopImports = listenForImports(this.eventBus, supported, showMessage, undefined, settings.get, true)
+        this.stopImports = listenForImports(this.eventBus, supported, showMessage, () => ({ avif: settings.get(), mobile: true }))
       }
       return
     }
@@ -66,7 +68,7 @@ export default class AssetHubPlugin extends Plugin {
       mounted.send([request.file], request)
       return true
     }, showMessage, pluginIcon)
-    this.stopImports = listenForImports(this.eventBus, supported, showMessage, paths => {
+    const arrived = (paths: string[]) => {
       if (!tabs.size) return
       const targets = paths.map(reference).filter(target => !!target)
       const request = new AbortController()
@@ -74,12 +76,15 @@ export default class AssetHubPlugin extends Plugin {
       void managedFiles(targets, request.signal).then(files => {
         if (files.length && !request.signal.aborted) for (const tab of tabs.values()) tab.send(files)
       }).finally(() => arrivals.delete(request))
-    }, settings?.get)
+    }
+    this.stopImports = listenForImports(this.eventBus, supported, showMessage, () => ({
+      avif: settings?.get(), monthly: uploads?.get().monthly, arrived: tabs.size ? arrived : undefined,
+    }))
     const usage = this.usage = new UsageService()
     const actions = settings && conversionActions(this.eventBus, usage, settings.get, { confirm, fetchSyncPost, showMessage, hideMessage })
     const conversion = actions && settings && { ...actions, subscribe: settings.subscribe }
     this.stopConversions = actions?.stop
-    this.setting = pluginSetting(Setting, showMessage, settings, { usage, open: async () => {
+    this.setting = pluginSetting(Setting, showMessage, settings, { usage, uploads, open: async () => {
       const tab = await open()
       return !!tab && tabs.has(tab.panelElement)
     }, alive: () => this.usage === usage }, night)

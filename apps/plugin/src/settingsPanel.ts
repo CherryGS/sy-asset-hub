@@ -3,11 +3,17 @@ import { t } from './i18n'
 import { range, rangeValue, row, toggle } from './settingsFields'
 import type { NightPreferences } from './nightSettings'
 import { bindNight, nightPage } from './nightSettingsPanel'
+import type { UploadPreferences } from './uploadSettings'
 import { defaults, type AvifOptions } from './avif/selection'
 import { t as migration } from './migrationDialogMessages'
 import css from './settingsPanel.css?inline'
 
-type MigrationControls = { recursive: HTMLInputElement; preview: HTMLButtonElement; history: HTMLButtonElement }
+type MigrationControls = {
+  recursive: HTMLInputElement
+  preview: HTMLButtonElement
+  history: HTMLButtonElement
+  uploads: UploadPreferences
+}
 
 const paths = {
   image: 'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 16l5-5 5 5 3-3 5 5 M14 8a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0',
@@ -29,7 +35,7 @@ function select(key: string, title: string, note: string, values: readonly (numb
 function fields(mobile: boolean) {
   return toggle('paste', t('粘贴时自动转换', 'Convert on paste'), mobile
     ? t('仅限普通编辑器，系统快捷方式「闪念速记」不经过此处。', 'Editor only. The Quick Notes shortcut bypasses editor uploads.')
-    : t('关闭后仍会按月归档。', 'Monthly organization stays active when this is off.')) +
+    : t('仅转换粘贴到编辑器中的图片。拖入或选择图片时保留原图。', 'Only converts images pasted into the editor. Dropped and picked images keep their original format.')) +
     (mobile ? toggle('picker', t('选择图片时自动转换', 'Convert picked images'),
       t('在编辑器中选图时生效。可能包含实况照片的多选批次会跳过。', 'In the editor. Skips batches that may include Live Photos.'))
       : toggle('manual', t('显示「转换为 AVIF」', 'Show “Convert to AVIF”'),
@@ -40,6 +46,24 @@ function fields(mobile: boolean) {
       cutoffs, cutoffs.map(n => n ? n + ' KiB' : t('不限制', 'No limit'))) +
     select('notice', t('转换通知', 'Notifications'), t('详细通知包含体积变化和原因。', 'Detailed notices include savings and reasons.'),
       notices, [t('详细', 'Detailed'), t('精简', 'Brief'), t('仅异常', 'Issues only')])
+}
+
+function bindFolder(panel: HTMLElement, { recursive, preview, history, uploads }: MigrationControls) {
+  const slots = panel.querySelectorAll('.ah-migration .ah-control')
+  slots[0].append(recursive)
+  slots[1].append(preview)
+  slots[2].append(history)
+  const monthly = panel.querySelector<HTMLInputElement>('[data-key=monthly]')!
+  const status = panel.querySelector<HTMLElement>('[role=status]')!
+  function render() {
+    status.textContent = uploads.status() || t('更改会自动保存', 'Changes save automatically')
+    if (!uploads.pending()) monthly.checked = uploads.get().monthly
+  }
+  monthly.onchange = () => void uploads.refresh({ monthly: monthly.checked })
+  render()
+  const unsubscribe = uploads.subscribe(render)
+  void uploads.refresh()
+  return unsubscribe
 }
 
 export function settingsPanel(settings: Preferences, controls?: MigrationControls, night?: NightPreferences) {
@@ -71,24 +95,26 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
     </section>
     ${night ? nightPage(nightTitle, footer) : ''}
     ${controls ? `<section data-panel="folder" hidden>
-      <header><h1>${migration('settings')}</h1></header>
+      <header><h1>${t('按月整理附件', 'Organize assets by month')}</h1></header>
       <div class="ah-pane">
-        <div class="ah-note">${migration('settingsDescription')}<p>${migration('local')}</p></div>
-        ${row(migration('include'), migration('includeDescription'), '')}
-        ${row(migration('bulk'), migration('bulkDescription'), '')}
-        ${row(migration('records'), migration('recordsDescription'), '')}
+        ${toggle('monthly', t('上传时按月归档', 'File new uploads by month'),
+          t('默认关闭。开启后，新附件按上传月份存入 <code>assets/YYYY/MM/</code>，已有附件保留原路径。',
+            'Off by default. Save new files pasted, dropped or picked in the editor under <code>assets/YYYY/MM/</code> by upload month. Existing files stay in place.'))}
+        <div class="ah-migration">
+          <h2>${migration('settings')}</h2>
+          <div class="ah-note">${migration('settingsDescription')}<p>${migration('local')}</p></div>
+          ${row(migration('include'), migration('includeDescription'), '')}
+          ${row(migration('bulk'), migration('bulkDescription'), '')}
+          ${row(migration('records'), migration('recordsDescription'), '')}
+        </div>
       </div>
+      <footer><span role="status"></span></footer>
     </section>` : ''}
   </main>`
   const style = document.createElement('style')
   style.textContent = css
   root.prepend(style)
-  if (controls) {
-    const slots = root.querySelectorAll('[data-panel="folder"] .ah-control')
-    slots[0].append(controls.recursive)
-    slots[1].append(controls.preview)
-    slots[2].append(controls.history)
-  }
+  const unbindFolder = controls && bindFolder(root.querySelector<HTMLElement>('[data-panel="folder"]')!, controls)
   if (controls || night) navigation(root)
   const unbindNight = night && bindNight(root.querySelector<HTMLElement>('[data-panel="night"]')!, night)
   const image = root.querySelector<HTMLElement>('[data-panel="image"]')!
@@ -126,6 +152,7 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
   return { root, unsubscribe() {
     unbindImage()
     unbindNight?.()
+    unbindFolder?.()
   } }
 }
 

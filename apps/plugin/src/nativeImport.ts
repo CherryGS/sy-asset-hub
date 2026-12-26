@@ -7,6 +7,12 @@ import { selectionNotice } from './avif/results'
 import { runWorker } from './avif/worker'
 
 type Detail = IEventBusMap['before-upload-assets']
+type ImportOptions = {
+  avif?: AvifOptions
+  monthly?: boolean
+  mobile?: boolean
+  arrived?: (paths: string[]) => void
+}
 type Pending = {
   editor: IProtyle
   options: IProtyle['options']['upload']
@@ -33,7 +39,7 @@ async function checkScope(editor: IProtyle, folder: string | undefined, abort: A
 }
 
 export function listenForImports(bus: EventBus, supported: () => boolean, notify: (text: string) => void,
-  arrived?: (paths: string[]) => void, preferences: () => AvifOptions = () => defaults, mobile = false) {
+  preferences: () => ImportOptions) {
   const pending = new Set<Pending>()
   const lifecycle = new AbortController()
   function before({ detail }: CustomEvent<Detail>) {
@@ -41,14 +47,15 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
     const { protyle: editor, signal, input, source, target } = detail
     if (signal.aborted || lifecycle.signal.aborted) return
     const candidate = target === 'editor' && ['paste', 'drop', 'file-picker'].includes(source)
+    const { avif: settings = defaults, monthly, mobile = false, arrived } = preferences()
+    const folder = candidate && !mobile && monthly ? monthlyFolder(new Date()) : undefined
     if (!editor) {
-      if (!mobile && candidate) detail.onComplete(result => {
+      if (folder) detail.onComplete(result => {
         const message = importNotice(result)
         if (message && !signal.aborted && !lifecycle.signal.aborted) notify(message)
       })
       return
     }
-    const folder = monthlyFolder(new Date())
     const options = editor.options?.upload
     let isolated = true
     let directed = false
@@ -79,7 +86,6 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
     let placement: ReturnType<typeof destination>
     let eligible = false
     let batch: ReturnType<typeof planUpload>
-    const settings = preferences()
     try {
       if (candidate) placement = destination(options)
       eligible = placement === 'default' && input.kind === 'files' && supported() &&
@@ -89,19 +95,19 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
     } catch {
       // Unexpected host options must not fail the synchronous event dispatch.
     }
-    if (mobile && !batch) {
+    if (!folder && !batch && (mobile || !arrived)) {
       detail.onComplete(release)
       return
     }
     const scope = candidate && placement !== 'outside'
-      ? checkScope(editor, !mobile && eligible && isolated ? folder : undefined, signal, lifecycle.signal) : undefined
+      ? checkScope(editor, eligible && isolated ? folder : undefined, signal, lifecycle.signal) : undefined
     detail.onComplete(result => {
       release()
       if (!scope || mobile) return
       void scope.then(destination => {
         if (lifecycle.signal.aborted || signal.aborted || destination === 'private') return
         const confirmed = directed && typeof destination === 'object' ? destination : undefined
-        const message = importNotice(result, confirmed?.folder, confirmed?.existing)
+        const message = folder && importNotice(result, confirmed?.folder, confirmed?.existing)
         if (message) notify(message)
         if (destination !== 'unknown' && (result.status === 'success' || result.status === 'partial')) {
           const failed = new Set(result.failedFiles?.map(file => file.index))
@@ -110,7 +116,8 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
         }
       })
     })
-    if (!scope || !eligible || input.kind !== 'files' || !isolated || !options) return
+    // An open tab observes native uploads without taking over the editor request.
+    if ((!folder && !batch) || !scope || !eligible || input.kind !== 'files' || !isolated || !options) return
     const originals = input
     const accept = options.accept
     const root = editor.block?.rootID
@@ -144,7 +151,7 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
       // Conversion failures must leave the normal monthly path available.
       const selected = batch ? await select().catch(() => originals) : originals
       if (!current()) return originals
-      if (!mobile) restore = directUpload(options, selected.files, folder, current, () => {
+      if (folder) restore = directUpload(options, selected.files, folder, current, () => {
         // Form construction is our only submission signal. Transfers can finish in any order.
         directed = true
         release()

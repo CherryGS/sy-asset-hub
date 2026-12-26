@@ -16,12 +16,13 @@ const y = new File(['y'], x.name)
 const fileInput = { kind: 'files' as const, files: [x] }
 const local = { kind: 'local-files' as const, files: [{ path: 'x', size: 1 }] }
 
-function setup(supported = true, settings = defaults, mobile = false) {
+function setup(supported = true, settings = defaults, mobile = false, filing: { monthly?: boolean } = { monthly: true }, watching = true) {
   const on = vi.fn()
   const off = vi.fn()
   const notify = vi.fn()
   const arrived = vi.fn()
-  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify, arrived, () => settings, mobile)
+  const stop = listenForImports({ on, off, once: vi.fn(), emit: vi.fn() }, () => supported, notify,
+    () => ({ avif: settings, ...filing, mobile, arrived: watching ? arrived : undefined }))
   const before = on.mock.calls[0][1]
   const upload: NonNullable<IProtyle['options']['upload']> = {
     url: '/upload', fieldName: 'file[]', extraData: { custom: 'keep' },
@@ -75,6 +76,36 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it.each(['paste', 'drop', 'file-picker'] as const)('leaves %s entirely native by default without an open tab', async source => {
+  const { start, fetch, upload, notify } = setup(true, defaults, false, {}, false)
+  const request = start({ source })
+  expect(request.decision).toBeUndefined()
+  await request.finish('assets/x.png')
+  expect(fetch).not.toHaveBeenCalled()
+  expect(upload.validate).toBeUndefined()
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it('uses the saved choice at request start and still reports native arrivals to open tabs', async () => {
+  const filing = { monthly: true }
+  const { start, form, arrived, notify, box } = setup(true, defaults, false, filing)
+  const enabled = start()
+  filing.monthly = false
+  await enabled.decision
+  expect(form()?.assetsDirPath).toBe(folder)
+  await enabled.finish()
+  const native = start()
+  expect(native.decision).toBeUndefined()
+  expect(form()).toEqual({ custom: 'keep' })
+  filing.monthly = true
+  await native.finish('assets/x.png')
+  filing.monthly = false
+  box.encrypted = true
+  await start().finish('assets/private.png')
+  expect(arrived.mock.calls).toEqual([[[monthly]], [['assets/x.png']]])
+  expect(notify).not.toHaveBeenCalled()
 })
 
 it.each(['paste', 'drop', 'file-picker'] as const)('uses the initial local month once for %s', async source => {
@@ -380,6 +411,20 @@ it.each(['abort', 'unload', 'overlap', 'stale', 'timeout'])('handles %s during c
   expect(form()?.assetsDirPath).toBe(kind === 'timeout' ? folder : undefined)
   if (kind === 'timeout') expect(notify.mock.calls[0][0]).toContain('超时')
   else expect(notify).not.toHaveBeenCalled()
+})
+
+it('converts desktop pastes independently of monthly filing', async () => {
+  const { start, form, upload, notify, arrived, fetch } = setup(true, optedIn, false, { monthly: false })
+  worker(avif)
+  const request = start()
+  const decision = await request.decision
+  expect(decision?.action === 'replace' && decision.input.files[0]).toBe(avif)
+  expect(upload.validate).toBeUndefined()
+  expect(form([avif])).toEqual({ custom: 'keep' })
+  await request.finish('assets/x.avif')
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).path)).not.toContain('/data')
+  expect(notify).toHaveBeenCalledOnce()
+  expect(arrived).toHaveBeenCalledWith(['assets/x.avif'])
 })
 
 it.each(['paste', 'file-picker'] as const)('converts mobile editor %s without placement or monthly notices', async source => {
