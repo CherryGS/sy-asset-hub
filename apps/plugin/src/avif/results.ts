@@ -1,7 +1,7 @@
-import { locale } from "../i18n";
+import { t } from "../i18n";
 import { defaults, type Outcome } from "./selection";
 
-export const t = (zh: string, en: string) => locale() === "zh-CN" ? zh : en;
+export { t };
 
 export interface Notice {
   text: string;

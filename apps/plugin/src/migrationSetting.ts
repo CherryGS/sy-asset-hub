@@ -1,6 +1,7 @@
 import { t } from './migrationDialogMessages'
 import type { Setting as HostSetting } from 'siyuan'
 import type { Preferences } from './avif/settings'
+import type { NightPreferences } from './nightSettings'
 import { settingsPanel } from './settingsPanel'
 import { checking } from './observations'
 import type { UsageService } from './usage'
@@ -17,7 +18,8 @@ function closeMarketplaceParent() {
 }
 
 export function pluginSetting(Setting: typeof HostSetting, showMessage: (message: string) => void,
-  settings?: Preferences, desktop?: { usage: UsageService; open: () => Promise<boolean>; alive: () => boolean }) {
+  settings?: Preferences, desktop?: { usage: UsageService; open: () => Promise<boolean>; alive: () => boolean },
+  night?: NightPreferences) {
   let panel: ReturnType<typeof settingsPanel> | undefined
   const setting = new Setting({
     width: settings ? 'min(930px, 94vw)' : '520px', height: settings ? 'min(720px, 92vh)' : 'auto',
@@ -31,7 +33,7 @@ export function pluginSetting(Setting: typeof HostSetting, showMessage: (message
     title: '', direction: 'row',
     createActionElement() {
       panel?.unsubscribe()
-      panel = settingsPanel(settings, desktop ? { recursive, preview, history } : undefined)
+      panel = settingsPanel(settings, desktop ? { recursive, preview, history } : undefined, night)
       return panel.root
     },
   })

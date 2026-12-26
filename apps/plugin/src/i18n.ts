@@ -14,6 +14,7 @@ export function setLocale(value: unknown) {
 }
 
 export const locale = (): Locale => language
+export const t = (zh: string, en: string) => language === 'zh-CN' ? zh : en
 
 // Catalogs can be imported before onload. Select the text only when it is used.
 export function messages<const T extends Record<string, Pair>>(catalog: T & { [K in keyof T]: MatchingFields<T[K]> }) {

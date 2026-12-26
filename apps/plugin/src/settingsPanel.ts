@@ -1,5 +1,8 @@
 import { cutoffs, notices, type Preferences } from './avif/settings'
-import { t } from './avif/results'
+import { t } from './i18n'
+import { range, rangeValue, row, toggle } from './settingsFields'
+import type { NightPreferences } from './nightSettings'
+import { bindNight, nightPage } from './nightSettingsPanel'
 import { defaults, type AvifOptions } from './avif/selection'
 import { t as migration } from './migrationDialogMessages'
 import css from './settingsPanel.css?inline'
@@ -8,6 +11,7 @@ type MigrationControls = { recursive: HTMLInputElement; preview: HTMLButtonEleme
 
 const paths = {
   image: 'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 16l5-5 5 5 3-3 5 5 M14 8a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0',
+  night: 'M20.8 14.5A9 9 0 0 1 9.5 3.2a9 9 0 1 0 11.3 11.3Z M17 3v6m-3-3h6',
   folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 13h9m-3-3 3 3-3 3',
   search: 'M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6',
   reset: 'M3 4v6h6M3 10a9 9 0 1 1 1 7',
@@ -15,19 +19,6 @@ const paths = {
 
 function icon(key: keyof typeof paths) {
   return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[key] + '"/></svg>'
-}
-
-// Only local labels enter the template. Stored settings are applied through DOM properties.
-function row(title: string, note: string, control: string) {
-  return `<div class="ah-row"><div>${title}<p>${note}</p></div><div class="ah-control">${control}</div></div>`
-}
-
-function toggle(key: string, title: string, note: string) {
-  return row(title, note, `<input type="checkbox" class="b3-switch" role="switch" aria-label="${title}" data-key="${key}">`)
-}
-
-function range(key: string, title: string, note: string, min: number, max: number, step: number) {
-  return row(title, note, `<input type="range" min="${min}" max="${max}" step="${step}" aria-label="${title}" data-key="${key}"><output></output>`)
 }
 
 function select(key: string, title: string, note: string, values: readonly (number | string)[], labels: string[]) {
@@ -51,17 +42,20 @@ function fields(mobile: boolean) {
       notices, [t('详细', 'Detailed'), t('精简', 'Brief'), t('仅异常', 'Issues only')])
 }
 
-export function settingsPanel(settings: Preferences, controls?: MigrationControls) {
+export function settingsPanel(settings: Preferences, controls?: MigrationControls, night?: NightPreferences) {
   const root = document.createElement('div')
   root.className = 'ah-settings'
   const title = t('图片转换', 'Image conversion')
   const search = t('搜索设置', 'Search settings')
   const folder = t('附件迁移', 'Asset migration')
-  root.innerHTML = `${controls ? `<aside>
+  const nightTitle = t('夜间图片滤镜', 'Night image filter')
+  const footer = `<footer><span role="status"></span><button class="ah-reset">${icon('reset')}${t('恢复默认设置', 'Reset preferences')}</button></footer>`
+  root.innerHTML = `${controls || night ? `<aside>
     <div class="ah-find">${icon('search')}<input type="search" class="b3-text-field" placeholder="${search}" aria-label="${search}"></div>
     <nav aria-label="${t('功能列表', 'Tools')}">
       <button data-page="image">${icon('image')}${title}</button>
-      <button data-page="folder">${icon('folder')}${folder}</button>
+      ${night ? `<button data-page="night">${icon('night')}${nightTitle}</button>` : ''}
+      ${controls ? `<button data-page="folder">${icon('folder')}${folder}</button>` : ''}
       <p hidden>${t('没有匹配的设置', 'No matching settings')}</p>
     </nav>
   </aside>` : ''}
@@ -73,8 +67,9 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
           'Compress still PNG, JPEG and WebP images locally. Compression is lossy. Automatic conversion uploads only the AVIF when selected. Keep your own originals.')}</p>
         ${fields(!controls)}
       </div>
-      <footer><span role="status"></span><button class="ah-reset">${icon('reset')}${t('恢复默认设置', 'Reset preferences')}</button></footer>
+      ${footer}
     </section>
+    ${night ? nightPage(nightTitle, footer) : ''}
     ${controls ? `<section data-panel="folder" hidden>
       <header><h1>${migration('settings')}</h1></header>
       <div class="ah-pane">
@@ -93,17 +88,13 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
     slots[0].append(controls.recursive)
     slots[1].append(controls.preview)
     slots[2].append(controls.history)
-    navigation(root)
   }
-  const inputs = root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-key]')
-  const message = root.querySelector<HTMLElement>('[role=status]')!
-  const reset = root.querySelector<HTMLButtonElement>('.ah-reset')!
-  function value(input: HTMLInputElement | HTMLSelectElement) {
-    if (input.type !== 'range') return
-    const display = input.value + (input.dataset.key === 'save' ? '%' : '')
-    input.nextElementSibling!.textContent = display
-    input.setAttribute('aria-valuetext', display)
-  }
+  if (controls || night) navigation(root)
+  const unbindNight = night && bindNight(root.querySelector<HTMLElement>('[data-panel="night"]')!, night)
+  const image = root.querySelector<HTMLElement>('[data-panel="image"]')!
+  const inputs = image.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-key]')
+  const message = image.querySelector<HTMLElement>('[role=status]')!
+  const reset = image.querySelector<HTMLButtonElement>('.ah-reset')!
   function render() {
     message.textContent = settings.status() || t('更改会自动保存', 'Changes save automatically')
     if (settings.pending()) return
@@ -112,11 +103,11 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
       const v = options[input.dataset.key as keyof AvifOptions]
       if (typeof v === 'boolean') (input as HTMLInputElement).checked = v
       else input.value = String(v)
-      value(input)
+      rangeValue(input, input.dataset.key === 'save')
     }
   }
   for (const input of inputs) {
-    input.oninput = () => value(input)
+    input.oninput = () => rangeValue(input, input.dataset.key === 'save')
     input.onchange = () => {
       const key = input.dataset.key!
       const v = input.type === 'checkbox' ? (input as HTMLInputElement).checked : key === 'notice' ? input.value : Number(input.value)
@@ -130,9 +121,12 @@ export function settingsPanel(settings: Preferences, controls?: MigrationControl
     }
   }
   render()
-  const unsubscribe = settings.subscribe(render)
+  const unbindImage = settings.subscribe(render)
   void settings.refresh()
-  return { root, unsubscribe }
+  return { root, unsubscribe() {
+    unbindImage()
+    unbindNight?.()
+  } }
 }
 
 function navigation(root: HTMLElement) {

@@ -7,6 +7,7 @@ import { canPreview, imageBlob } from './workspace'
 import { DatabaseRow, Disclosure, DocumentLinks, Findings, ReferenceRows, type LookupContext } from './Lookup'
 import { checkDescription, checking, displayCount, systemFileNotice } from './observations'
 import { bytes, date, excerptText } from './format'
+import { useNightFilter } from './night/useNightFilter'
 import { CopyField } from './CopyField'
 
 const icons: Record<string, typeof File> = {
@@ -18,6 +19,7 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
   const [resolution, setResolution] = useState('')
   const ref = useRef<HTMLSpanElement>(null)
   const { path, size, ext, updated } = file
+  const filter = useNightFilter(path)
   useEffect(() => {
     const request = new AbortController()
     let src = ''
@@ -40,7 +42,7 @@ function Picture({ file, thumbnail = false }: { file: Asset; thumbnail?: boolean
   }, [path, size, ext, updated])
   const Icon = icons[file.category] ?? File
   return <span ref={ref} className={thumbnail ? 'thumbnail' : 'picture'}>
-    {url ? <img src={url} alt="" onError={() => setUrl('')}
+    {url ? <img ref={filter} src={url} alt="" onError={() => setUrl('')}
       onLoad={({ currentTarget }) => setResolution(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight)} />
       : thumbnail && <Icon />}
     {!thumbnail && resolution && <small>{resolution}</small>}

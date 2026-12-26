@@ -4,6 +4,8 @@ import { listenForImports } from './nativeImport'
 import { conversionActions } from './avif/action'
 import { preferences } from './avif/settings'
 import { pluginSetting } from './migrationSetting'
+import { nightPreferences } from './nightSettings'
+import { watchNightImages } from './night/connect'
 import { mountTab } from './tab'
 import { UsageService } from './usage'
 import { editorMenus } from './editor'
@@ -17,6 +19,7 @@ const pluginIcon = 'iconSyAssetHub'
 
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, ReturnType<typeof mountTab>>()
+  private stopNightImages?: () => void
   private stopDesktopReads?: () => void
   private stopConversions?: () => void
   private stopMenus?: () => void
@@ -32,12 +35,18 @@ export default class AssetHubPlugin extends Plugin {
     setLocale(config?.lang || config?.appearance?.lang)
     const mobile = ['mobile', 'browser-mobile'].includes(getFrontend())
     const supported = () => window.siyuan.config?.system?.kernelVersion === '3.9.1'
-    const settings = supported() ? await preferences(this, showMessage) : undefined
+    const [settings, night] = supported() ? await Promise.all([
+      preferences(this, showMessage), nightPreferences(this, showMessage),
+    ]) : []
     if (this.session !== session) return
-    this.refreshPreferences = settings?.refresh
+    const filters = night && watchNightImages(this, { fetchSyncPost, showMessage }, night)
+    this.stopNightImages = filters?.stop
+    this.refreshPreferences = async () => {
+      await Promise.all([settings?.refresh(), night?.refresh()])
+    }
     if (mobile) {
       if (settings) {
-        this.setting = pluginSetting(Setting, showMessage, settings)
+        this.setting = pluginSetting(Setting, showMessage, settings, undefined, night)
         this.stopImports = listenForImports(this.eventBus, supported, showMessage, undefined, settings.get, true)
       }
       return
@@ -72,14 +81,14 @@ export default class AssetHubPlugin extends Plugin {
     this.setting = pluginSetting(Setting, showMessage, settings, { usage, open: async () => {
       const tab = await open()
       return !!tab && tabs.has(tab.panelElement)
-    }, alive: () => this.usage === usage })
+    }, alive: () => this.usage === usage }, night)
     this.addTab({
       type: tabType,
       init() {
         // A restored tab may retain the title from the previous host language.
         if (this.tab.title !== displayName) this.tab.updateTitle(displayName)
         tabs.get(this.element)?.unmount()
-        tabs.set(this.element, mountTab(this.element, displayName, app, usage, actions?.resource))
+        tabs.set(this.element, mountTab(this.element, displayName, app, usage, actions?.resource, filters?.subscribe))
       },
       destroy() {
         tabs.get(this.element)?.unmount()
@@ -114,6 +123,8 @@ export default class AssetHubPlugin extends Plugin {
   onunload() {
     this.session = undefined
     this.refreshPreferences = undefined
+    this.stopNightImages?.()
+    this.stopNightImages = undefined
     this.stopDesktopReads?.()
     this.setting?.close()
     this.stopMenus?.()

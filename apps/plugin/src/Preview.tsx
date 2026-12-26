@@ -2,16 +2,18 @@ import { filterLabel, t } from './browserMessages'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink, Minus, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react'
 import type { Asset } from './assets'
+import { useNightFilter } from './night/useNightFilter'
 import { CopyField } from './CopyField'
 import { bytes, date } from './format'
 import { canOpen } from './navigation'
 import { PdfPage } from './PdfPage'
 import { previewContent, previewKind } from './previewContent'
 
-function ZoomImage({ url, size, fail }: { url: string; size: (value: string) => void; fail: () => void }) {
+function ZoomImage({ url, path, size, fail }: { url: string; path: string; size: (value: string) => void; fail: () => void }) {
   const stage = useRef<HTMLDivElement>(null)
   const [level, setLevel] = useState(0)
   const scale = 2 ** level
+  const filter = useNightFilter(path, level > 0)
   useLayoutEffect(() => {
     const box = stage.current!
     box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2
@@ -36,7 +38,7 @@ function ZoomImage({ url, size, fail }: { url: string; size: (value: string) => 
         const box = event.currentTarget
         if (box.hasPointerCapture(event.pointerId)) box.scrollBy(-event.movementX, -event.movementY)
       }}>
-      <img src={url} draggable={false} alt="" style={{ width: scale * 100 + '%', height: scale * 100 + '%' }}
+      <img ref={filter} src={url} draggable={false} alt="" style={{ width: scale * 100 + '%', height: scale * 100 + '%' }}
         onLoad={({ currentTarget: img }) => size(img.naturalWidth + ' × ' + img.naturalHeight)} onError={fail} />
     </div>
     <div className="preview-tools">
@@ -121,7 +123,7 @@ export function Preview({ file, open }: { file: Asset; open: () => void }) {
   return <>
     {failed ? <p>{t('previewError')}</p> : <>
       {kind && !content && <p>{t('reading')}</p>}
-      {content?.kind === 'image' && <ZoomImage url={url} size={setResolution} fail={fail} />}
+      {content?.kind === 'image' && <ZoomImage url={url} path={file.path} size={setResolution} fail={fail} />}
       {content?.kind === 'pdf' && <PdfPage data={content.data} fail={fail} />}
       {content?.kind === 'text' && <>
         <pre tabIndex={0}>{content.text}</pre>

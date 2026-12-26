@@ -18,6 +18,7 @@ import { checking, checkDescription, documentIndex, displayCount, duplicateLabel
 import type { Notebook, UsageScope, UsageService } from './usage'
 import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, statuses, type UsageFilters } from './usageFilters'
 import { Details, FileIcon, References } from './Details'
+import { NightMenu } from './night/NightMenu'
 import { Preview } from './Preview'
 import { bytes, date } from './format'
 import { CopyField } from './CopyField'
@@ -652,6 +653,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate,
       <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>
         {t(selection.length > 1 ? 'copyReferences' : 'copyReference')}<small>{selection.length > 1 ? t('items', { n: selection.length }) : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>{t('checkFile')}<Link2 /></button>
+      {selection.length === 1 && <NightMenu file={sizes.merge(file)} close={close} />}
       {conversion && <button onClick={() => { close(); conversion.click() }}>{conversion.label}</button>}
       <button disabled={!migrate} onClick={migrate}>{t('migrate')}<FolderInput /></button>
       <CopyField label={t('fileName')} value={file.name} caption={t('copyName')} />

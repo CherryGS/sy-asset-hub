@@ -6,7 +6,7 @@
 
 [简体中文](README_zh_CN.md)
 
-Use a dedicated SiYuan tab to browse attachments, find their references, check for missing or duplicate files, and organize older files by month. Asset Hub covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
+Use a dedicated SiYuan tab to browse attachments, find their references, check for missing or duplicate files, and organize older files by month. The asset browser covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
 
 Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github.com/famotime/siyuan-assets-manager), a SiYuan community plugin that inspired the design of several Asset Hub features.
 
@@ -17,6 +17,16 @@ Thanks to Quincy Zou for [Assets Manager (siyuan-assets-manager)](https://github
 3. On desktop, click the folder icon at the top right or search for **Asset Hub** in the command palette.
 
 Asset Hub requires SiYuan 3.8.5 or later on desktop or in the desktop web interface. **Automatic monthly filing, migration and migration history currently work only with SiYuan 3.9.1.** On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify the local workspace. Otherwise it uses the SiYuan API.
+
+## Night image filter
+
+On **SiYuan 3.9.1**, Asset Hub inverts local images by default in dark mode. If you also use TickT Toolkits, disable its night image filter to avoid applying two filters. The plugins store their choices independently.
+
+- **Change the default.** Open **Night image filter** in Asset Hub’s settings to turn it off, choose **Dim** or adjust brightness (10–100%, initially 70%). The sample lets you try a single-image choice without saving it.
+- **Change one image.** In dark mode, use the editor’s image menu or right-click a single local image in the desktop asset list. Choose **Use default**, **Invert** or **Dim**. After a successful save, matching images update in this window. Reopen other windows to see the change. Choices follow the image address, including any notebook qualifier.
+- **View images.** Desktop and mobile, including the web interfaces, support note images and previews. The desktop asset tab also filters thumbnails, properties and floating previews. Turn off **Keep filter when zoomed in** to see original colors in the image viewer, in an opened image tab or when zooming into a floating preview.
+
+Light mode, external images, print and exports stay unchanged. Filters never modify your notes or image files.
 
 ## Convert images to AVIF
 
