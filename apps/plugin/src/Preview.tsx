@@ -1,6 +1,6 @@
 import { filterLabel, t } from './browserMessages'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ExternalLink, Minus, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react'
+import { Expand, ExternalLink, Minus, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react'
 import type { Asset } from './assets'
 import { useNightFilter } from './night/useNightFilter'
 import { CopyField } from './CopyField'
@@ -95,7 +95,7 @@ function Player({ url, video, fail }: { url: string; video: boolean; fail: () =>
 
 type Content = Awaited<ReturnType<typeof previewContent>>
 
-export function Preview({ file, open }: { file: Asset; open: () => void }) {
+export function Preview({ file, open, view }: { file: Asset; open: () => void; view?: () => void }) {
   const [content, setContent] = useState<Content>()
   const [url, setUrl] = useState('')
   const [resolution, setResolution] = useState('')
@@ -121,7 +121,7 @@ export function Preview({ file, open }: { file: Asset; open: () => void }) {
   }, [file, kind, failed, fail])
 
   return <>
-    {failed ? <p>{t('previewError')}</p> : <>
+    {failed || (!view && !kind) ? <p>{t('previewError')}</p> : <>
       {kind && !content && <p>{t('reading')}</p>}
       {content?.kind === 'image' && <ZoomImage url={url} path={file.path} size={setResolution} fail={fail} />}
       {content?.kind === 'pdf' && <PdfPage data={content.data} fail={fail} />}
@@ -136,6 +136,7 @@ export function Preview({ file, open }: { file: Asset; open: () => void }) {
       <CopyField label={t('fileName')} value={file.name} />
       <div>
         <small>{filterLabel(file.category)} · {bytes(file.size)} · {resolution || date(file.updated)}{file.local === false && ' · ' + t('notDownloaded')}</small>
+        {view && <button onClick={view}><Expand />{t('viewer')}</button>}
         {canOpen(file) && <button title={t('openIn')} onClick={open}><ExternalLink />{t('open')}</button>}
       </div>
     </div>

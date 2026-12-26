@@ -13,7 +13,8 @@ import { expandTarget, revealConditions } from './reveal'
 import type { SizeQueue } from './sizes'
 import { VirtualRows } from './VirtualRows'
 import { MigrationDialog } from './MigrationDialog'
-import type { Row } from './rows'
+import { viewingSequence, type Row } from './rows'
+import { FileViewer, type Sequence } from './FileViewer'
 import { openFile, openLocation } from './navigation'
 import { CheckMenu, CheckProgress, CheckSummary, DuplicateSummary } from './Lookup'
 import { actionable, changeSelection, currentCopies, duplicateView, revealMode } from './duplicateView'
@@ -143,12 +144,23 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
     }
   }, [pane])
   const [popup, setPopup] = useState<Popup>()
+  const [viewer, setViewer] = useState<Sequence>()
+  const sourceRow = useRef<HTMLElement | null>(null)
+  const restoreFocus = useRef(false)
   const migrating = !!state.migration
+  if (viewer && (migrating || reveal)) setViewer(undefined)
   useLayoutEffect(() => {
     if (migrating) dismiss()
   }, [migrating])
   const root = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (viewer || !restoreFocus.current) return
+    restoreFocus.current = false
+    const row = sourceRow.current
+    const target = row?.isConnected ? row : list.current
+    target?.focus({ preventScroll: true })
+  }, [viewer])
   const timer = useRef<number>(0)
   const opening = useRef<AbortController | null>(null)
   const project = useMemo(() => (data: typeof applied) => {
@@ -350,11 +362,13 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
     }
   }
   function preview(file: Asset, event: MouseEvent) {
-    if (file.unavailable || (popup && popup.kind !== 'preview')) return
+    if (viewer || file.unavailable || (popup && popup.kind !== 'preview')) return
+    const row = event.currentTarget.closest<HTMLElement>('.asset')
     const icon = event.currentTarget.getBoundingClientRect()
     const rect = root.current!.getBoundingClientRect()
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
+      sourceRow.current = row
       setPopup({ kind: 'preview', file, x: icon.right - rect.left + 4, y: icon.top - rect.top })
     }, 360)
   }
@@ -367,6 +381,7 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
     event.preventDefault()
     event.stopPropagation()
     window.clearTimeout(timer.current)
+    sourceRow.current = event.currentTarget.closest<HTMLElement>('.asset')
     const rect = root.current!.getBoundingClientRect()
     const row = event.currentTarget.getBoundingClientRect()
     const keyboard = !event.clientX && !event.clientY
@@ -446,7 +461,7 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
   const report = state.duplicates
   const comparing = busy && state.scope === 'duplicates'
   const references = inspected ? [inspected] : selected
-  const modal = !!state.migration || !!batch
+  const modal = !!state.migration || !!batch || !!viewer
   const multiple = mode === 'flat' && selected.length > 1
   const showBatch = multiple && enabled && selected.some(file => imageExtension.test(file.path))
   const canBatch = showBatch && !unsettled && !busy && !state.converting && !modal
@@ -545,6 +560,8 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
           : <span>{indexMessage || (state.memoryOnly ? t('memoryOnly') : state.latest.size ? t('loaded') : t('partialHints'))}</span>}
     </footer>
     {batch && convert && <BatchDialog paths={batch} start={convert.batch} close={() => setBatch(undefined)} />}
+    {viewer && <FileViewer sequence={viewer} inventory={byPath} sizes={sizes} open={activate}
+      close={() => { restoreFocus.current = true; setViewer(undefined) }} />}
     {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
     {!state.converting && popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
@@ -557,6 +574,10 @@ export function Browser({ app, title, usage, inbox, convert, showMessage }: {
     {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
+      view={() => {
+        dismiss()
+        setViewer(viewingSequence(activeFile.path, selected, grouped, collapsed))
+      }}
       conversion={menuAction(activeFile)}
       migrate={busy || state.converting || activeFile.unavailable || sizes.merge(activeFile).local === false ? undefined : () => {
         dismiss()
@@ -669,12 +690,13 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate, conversion, copy, selection, open }: {
+function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate, conversion, copy, selection, open, view }: {
   conversion?: ReturnType<ResourceAction>
   sizes: SizeQueue
   popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void; migrate?: () => void
   copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
   open: (file: Asset) => void
+  view: () => void
   enter: () => void; leave: () => void
 }) {
   const { kind, file } = popup
@@ -719,6 +741,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate,
   return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
     role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? t('properties') : undefined}>
     {kind === 'menu' && <>
+      <button disabled={!!file.unavailable} onClick={view}>{t('viewer')}</button>
       <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>
         {t(selection.length > 1 ? 'copyReferences' : 'copyReference')}<small>{selection.length > 1 ? t('items', { n: selection.length }) : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>{t('checkFile')}<Link2 /></button>
@@ -736,7 +759,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate,
       </header>
       <div className="property-body"><Details file={info} /></div>
     </>}
-    {kind === 'preview' && <Preview file={info} open={() => { close(); open(info) }} />}
+    {kind === 'preview' && <Preview file={info} view={view} open={() => { close(); open(info) }} />}
   </div>
 }
 

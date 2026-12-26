@@ -1,7 +1,24 @@
 import { expect, it } from 'vitest'
 import { catalog, groups } from './assets'
 import { orderedSelection } from './resourceLinks'
-import { layout, mountedRanges, rowWindow } from './rows'
+import { layout, mountedRanges, rowWindow, viewingSequence } from './rows'
+
+it('browses expanded rows once per path and includes folded files in an explicit selection', () => {
+  const [a, b, c] = catalog(['assets/a', 'assets/sub/a', 'assets/c'].map(path => ({ path })), [])
+  const docs = [
+    { key: 'first', title: 'First', files: [b, a] },
+    { key: 'second', title: 'Second', files: [a, c] },
+  ]
+  const folded = new Set(['second'])
+  expect(viewingSequence(a.path, [a], docs, new Set())).toEqual({
+    selectedOnly: false, order: [b.path, a.path, c.path], index: 1,
+  })
+  expect(viewingSequence(b.path, [a, c], docs, folded)?.order).toEqual([b.path, a.path])
+  expect(viewingSequence(a.path, [a, c], docs, folded)).toEqual({
+    selectedOnly: true, order: [a.path, c.path], index: 0,
+  })
+  expect(viewingSequence(c.path, [], docs, folded)).toBeUndefined()
+})
 
 it('lays out nested folders before loose files and keeps folded selections in copy order', () => {
   const files = catalog(['assets/z', 'assets/a/b/c', 'assets/a/y'].map(path => ({ path })), [])

@@ -2,6 +2,26 @@ import type { Asset, Group, Mode } from './assets'
 
 export type Row = { key: string; group: Group; depth: number; file?: Asset }
 
+// Snapshot the whole sequence on entry, independent of the virtual scroll window.
+// Explicit selections retain their own order even inside collapsed groups.
+export function viewingSequence(start: string, selected: Asset[], groups: Group[], collapsed: ReadonlySet<string>) {
+  const selectedOnly = selected.length > 1 && selected.some(file => file.path === start)
+  const paths = new Set<string>()
+  function visit(items: Group[]) {
+    for (const group of items) {
+      if (collapsed.has(group.key)) continue
+      if (group.children) visit(group.children)
+      for (const file of group.files) paths.add(file.path)
+    }
+  }
+  if (selectedOnly) {
+    for (const file of selected) paths.add(file.path)
+  } else visit(groups)
+  const order = [...paths]
+  const index = order.indexOf(start)
+  if (index >= 0) return { order, index, selectedOnly }
+}
+
 export function revealOffset(rows: Row[], offsets: number[], path: string, top: number, height: number) {
   let nearest: number | undefined
   for (const [i, row] of rows.entries()) {

@@ -74,7 +74,7 @@ export function VirtualRows({ groups, mode, collapsed, list, renderRow, onWindow
   }
   spacer(rows.length)
   return <div className={mode === 'document' ? 'rows document-group' : 'rows'} ref={list}
-    role="listbox" aria-multiselectable="true" onCopy={onCopy}
+    role="listbox" tabIndex={-1} aria-multiselectable="true" onCopy={onCopy}
     onFocus={event => setFocus(rows[Number(event.target.dataset.row)]?.key)}
     onBlur={() => setFocus(undefined)}
     onScroll={event => { thumbnails.pause(); setTop(event.currentTarget.scrollTop); onScroll() }}>
