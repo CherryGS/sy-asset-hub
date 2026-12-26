@@ -1,30 +1,13 @@
-import { resolveHint, safeSegment, type FileInfo } from './assets'
-import { post } from './workspace'
+import { resolveHint, type FileInfo } from './assets'
+import { beginRead, observedFile, post } from './workspace'
 
-const id = /^\d{14}-[a-z0-9]{7}$/
-
-export function reference(raw: string | null) {
-  if (!raw || !raw.startsWith('assets/')) return
-  const [path, query, extra] = raw.split('#', 1)[0].split('?')
-  if (extra !== undefined || path.trim() !== path || (query && /;|%(?![\da-f]{2})/i.test(query.replaceAll('&amp;', '&')))) return
-  const params = new URLSearchParams(query?.replaceAll('&amp;', '&'))
-  const box = params.get('box')
-  if (box !== null && !id.test(box)) return
-  if ([...params.keys()].filter(key => key.toLowerCase() === 'box').length !== Number(box !== null)) return
-  const parts = path.split('/')
-  if (parts.length > 128 || !parts.every(safeSegment)) return
-  try {
-    const decoded = parts.map(decodeURIComponent)
-    if (!decoded.every(part => safeSegment(part) && !/[?#\r\n\t]|%[\da-f]{2}/i.test(part))) return
-    return { path, decoded: decoded.join('/'), box }
-  } catch {
-    return
-  }
-}
+import { reference } from './reference'
+export { reference } from './reference'
 
 type Target = NonNullable<ReturnType<typeof reference>>
 
 async function directory(path: string, signal: AbortSignal) {
+  const order = beginRead()
   const entries = await post('/api/file/readDir', { path }, signal)
   if (!Array.isArray(entries)) throw new Error()
   const names = new Map<string, typeof entries[number]>()
@@ -32,7 +15,7 @@ async function directory(path: string, signal: AbortSignal) {
     if (!entry?.name || names.has(entry.name)) throw new Error()
     names.set(entry.name, entry)
   }
-  return names
+  return { names, order }
 }
 
 // A directory cache lives for one completion only. Check both spellings from
@@ -46,12 +29,13 @@ export async function managedFiles(targets: Target[], signal: AbortSignal, edito
       signal.throwIfAborted()
       const pending = directories.get(folder) ?? directory(folder, signal)
       directories.set(folder, pending)
-      const entry = (await pending).get(part)
+      const { names, order } = await pending
+      const entry = names.get(part)
       if (!entry) return
       if (entry.isSymlink !== false) throw new Error()
       if (index === parts.length - 1) {
         if (entry.isDir !== false) return
-        return { path, updated: entry.updated ? entry.updated * 1000 : undefined }
+        return observedFile({ path, updated: entry.updated ? entry.updated * 1000 : undefined }, order)
       }
       if (entry.isDir !== true) return
       folder += '/' + part

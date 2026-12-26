@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import type { UsageService } from './usage'
 import type { Inbox, Reveal } from './editor'
 import { catalog, type Database, type FileInfo, type Hint } from './assets'
-import { indexedDatabases, indexedLocations, inventory } from './workspace'
+import { indexedDatabases, indexedLocations, inventory, readOrder } from './workspace'
 import { sizeQueue } from './sizes'
 import { dailyFolder } from './dailyImport'
 
@@ -18,14 +19,15 @@ export function workspaceFiles() {
       const incoming = snapshot ? batch.slice(seen) : batch
       if (snapshot) seen = batch.length
       for (const file of incoming) {
-        if (!files.has(file.path)) files.set(file.path, file)
+        const current = files.get(file.path)
+        if (!current || readOrder(file) > readOrder(current)) files.set(file.path, file)
       }
       return [...files.values()]
     },
   }
 }
 
-export function useWorkspace(inbox: Inbox) {
+export function useWorkspace(inbox: Inbox, usage: UsageService) {
   const [reveal, setReveal] = useState<Reveal>()
   const [sizes, setSizes] = useState(() => sizeQueue())
   const [settled, setSettled] = useState(false)
@@ -51,18 +53,24 @@ export function useWorkspace(inbox: Inbox) {
     let snapshot: Exclude<Listing, string> = { files: [], partial: true, reading: true }
     function update(data: Exclude<Listing, string>) {
       if (signal.aborted) return
+      usage.noteFiles(data.files)
       const merged = files.merge(data.files, true)
       sizes.append(merged.slice(snapshot.files.length))
       snapshot = { ...data, files: merged }
       setListing(snapshot)
     }
-    const disconnect = inbox.connect((incoming, target) => {
+    function arrive(incoming: FileInfo[]) {
       const merged = files.merge(incoming)
-      if (merged.length !== snapshot.files.length) {
+      if (merged.length !== snapshot.files.length || merged.some((file, i) => file !== snapshot.files[i])) {
         sizes.append(merged.slice(snapshot.files.length))
         snapshot = { ...snapshot, files: merged }
         setListing(snapshot)
       }
+    }
+    const unsubscribe = usage.onRecovery(arrive)
+    const disconnect = inbox.connect((incoming, target) => {
+      usage.noteFiles(incoming)
+      arrive(incoming)
       if (target && !target.signal.aborted) setReveal(target)
     })
     inventory(signal, files => update({ files, partial: true, reading: true }), dailyFolder(new Date())).then(data => {
@@ -83,10 +91,11 @@ export function useWorkspace(inbox: Inbox) {
       if (!signal.aborted) setDatabases({ items: [], partial: true })
     })
     return () => {
+      unsubscribe()
       disconnect()
       request.abort()
     }
-  }, [sizes, inbox])
+  }, [sizes, inbox, usage])
 
   const base = useMemo(() => catalog(
     typeof listing === 'string' ? [] : listing.files,
@@ -107,5 +116,5 @@ export function useWorkspace(inbox: Inbox) {
     !databases ? '正在读取数据库…' : databases.partial ? '数据库线索读取不完整' : '',
   ].filter(Boolean).join(' · ')
   const partial = typeof listing === 'string' || listing.partial
-  return { assets, sizes, measured, complete, settled, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, reveal, setReveal }
+  return { assets, hints: index?.items, sizes, measured, complete, settled, loading, waiting, partial, databases: databases?.items, indexedAt, message, indexMessage, reload, reveal, setReveal }
 }

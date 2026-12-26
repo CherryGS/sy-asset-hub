@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, FileText, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, FileQuestionMark, FileText, FileWarning, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
@@ -10,7 +10,7 @@ import { VirtualRows } from './VirtualRows'
 import type { Row } from './rows'
 import { openFile, openLocation } from './navigation'
 import { CheckMenu, CheckProgress, CheckSummary } from './Lookup'
-import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, summaryLabel } from './observations'
+import { checking, checkDescription, documentIndex, displayCount, forBrowsing, knownCount, listChanged, mixedAssets, summaryLabel, systemFileNotice } from './observations'
 import type { Notebook, UsageScope, UsageService } from './usage'
 import { hasUsageFilters, matchesUsage, noUsageFilters, outdatedZero, sources, statuses, type UsageFilters } from './usageFilters'
 import { Details, FileIcon, References } from './Details'
@@ -47,26 +47,45 @@ function readPane() {
 }
 
 export function Browser({ app, title, usage, inbox }: { app: App; title: string; usage: UsageService; inbox: Inbox }) {
-  const { assets, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
-    reveal, setReveal } = useWorkspace(inbox)
+  const { assets, hints, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
+    reveal, setReveal } = useWorkspace(inbox, usage)
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
   useEffect(() => {
     const request = new AbortController()
     void usage.refreshNotebooks(request.signal)
     return () => request.abort()
   }, [usage, sizes])
-  const [applied, apply] = useState(state.latest)
+  const [applied, apply] = useState(state)
+  useLayoutEffect(() => sizes.availability(state.availability), [sizes, state.availability])
   const busy = checking(state)
   const summary = useMemo(() => !busy && state.scope ? summaryLabel(state) : '', [busy, state])
-  const docs = useMemo(() => documentIndex(assets, databases), [assets, databases])
+  const docs = useMemo(() => {
+    const index = documentIndex(assets, databases)
+    for (const hint of hints ?? []) if (hint.root_id && !index.has(hint.root_id)) index.set(hint.root_id, hint)
+    for (const [id, doc] of state.discoveredDocs ?? []) {
+      if (!index.has(id) && state.notebooks.get(doc.box)?.encrypted === false) index.set(id, doc)
+    }
+    return index
+  }, [assets, databases, hints, state.discoveredDocs, state.notebooks])
   const byDatabase = useMemo(() => new Map(databases?.map(db => [db.id, db])), [databases])
-  const byPath = useMemo(() => new Map(assets.map(file => [file.path, file])), [assets])
+  const byPath = useMemo(() => mixedAssets(assets, state.availability, true),
+    [assets, state.availability])
+  const choices = useMemo(() => [...mixedAssets(assets, state.availability).values()], [assets, state.availability])
   const pending = useMemo(() => new Set(busy ? state.paths : []), [busy, state.paths])
-  if (state.status === 'idle' && applied !== state.latest) apply(state.latest)
+  if (state.status === 'idle' && applied !== state) apply(state)
+  else if (applied.availability && applied.availability !== state.availability) {
+    // An arrival should not apply unrelated pending filters or regrouping.
+    const recovered = [...applied.availability.keys()].filter(path => !state.availability?.has(path))
+    if (recovered.length) {
+      const availability = new Map(applied.availability)
+      for (const path of recovered) availability.delete(path)
+      apply({ ...applied, availability })
+    }
+  }
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState(noFilters)
   const filterCount = filters.types.size + filters.sources.size + [
-    filters.notebook, filters.status,
+    filters.notebook, filters.status, filters.availability,
     filters.minimum || filters.maximum || filters.unknownSize, filters.from || filters.through || filters.unknownDate, filters.folder,
   ].filter(Boolean).length
   const { sizeError, dateError } = filterRanges(filters)
@@ -105,16 +124,17 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   const timer = useRef<number>(0)
   const opening = useRef<AbortController | null>(null)
   const project = useMemo(() => (data: typeof applied) => {
-    const candidates = hasUsageFilters(filters)
-      ? assets.filter(file => matchesUsage(file, data.get(file.path), indexedAt, filters)) : assets
+    const rows = mixedAssets(assets, data.availability)
+    const candidates = [...rows.values()].filter(file =>
+      !hasUsageFilters(filters) || matchesUsage(file, data.latest.get(file.path), indexedAt, filters))
     // Until all sizes settle, keep browsing with the other conditions. Treating
     // pending reads as unknown would hide matches and discard selections.
     const active = pendingSizes && !settled ? { ...filters, minimum: '', maximum: '', unknownSize: false } : filters
-    return results(forBrowsing(candidates, data, docs), search, active, sort, asc, file => {
-      const checked = data.get(file.path)
-      return outdatedZero(byPath.get(file.path)!, checked, indexedAt) ? undefined : knownCount(checked)
+    return results(forBrowsing(candidates, data.latest, docs), search, active, sort, asc, file => {
+      const checked = data.latest.get(file.path)
+      return outdatedZero(rows.get(file.path)!, checked, indexedAt) ? undefined : knownCount(checked)
     })
-  }, [assets, byPath, docs, indexedAt, search, filters, sort, asc, pendingSizes, settled])
+  }, [assets, docs, indexedAt, search, filters, sort, asc, pendingSizes, settled])
   const files = useMemo(() => project(applied), [project, applied])
   const grouped = useMemo(() => groups(files, mode, search), [files, mode, search])
   const selected = useMemo(() => orderedSelection(grouped, selection).map(file => ({
@@ -127,9 +147,9 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   function start(scope: UsageScope, target = currentFile) {
     dismiss()
     if (busy) return
-    const targets = scope === 'all' ? assets : scope === 'selected' ? selected : target ? [target] : []
+    const targets = scope === 'selected' ? selected : scope === 'current' && target ? [target] : []
     if (scope === 'current' && target && !selection.has(target.path)) setSelection(new Set([target.path]))
-    void usage.start(scope, targets.map(file => file.path), partial, scope === 'all' ? undefined : [...byPath.keys()])
+    void usage.start(scope, targets.map(file => file.path), partial, scope === 'selected' || scope === 'current' ? [...byPath.keys()] : undefined)
   }
   function jump(id: string, box: string) {
     opening.current?.abort()
@@ -138,10 +158,10 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     void openLocation(app, id, box, request.signal)
   }
   const changed = useMemo(() => {
-    if (applied === state.latest || (!search && mode !== 'document' && sort !== 'references' && !hasUsageFilters(filters))) return false
-    return listChanged(grouped, groups(project(state.latest), mode, search))
-  }, [applied, state.latest, project, grouped, mode, search, sort, filters])
-  const counted = selected.length ? selected : files
+    if (applied.latest === state.latest && applied.availability === state.availability) return false
+    return listChanged(grouped, groups(project(state), mode, search))
+  }, [applied, state, project, grouped, mode, search])
+  const counted = useMemo(() => (selected.length ? selected : files).filter(file => !byPath.get(file.path)?.unavailable), [selected, files, byPath])
   const total = useMemo(() => {
     if (!counted.length || loading || pendingSizes || measured < counted.length) return ''
     let sum = 0
@@ -197,17 +217,17 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   }
   const [shown, setShown] = useState<Reveal>()
   const target = reveal && !reveal.signal.aborted && byPath.get(reveal.file.path)
-  const needSize = target && sizeFilter && !sizes.get(target.path) ? target : undefined
+  const needSize = target && !target.unavailable && sizeFilter && !sizes.get(target.path) ? target : undefined
   useLayoutEffect(() => {
     if (needSize) void sizes.resolve(needSize)
   }, [needSize, sizes])
   if (reveal && target && shown === reveal) {
     const expanded = expandTarget(grouped, mode, target.path, collapsed)
     if (collapsed !== expanded) setCollapsed(expanded)
-  } else if (reveal && target && !needSize && !(waiting && (search || hasUsageFilters(filters)))) {
+  } else if (reveal && target && !target.unavailable && !needSize && !(waiting && (search || hasUsageFilters(filters)))) {
     const file = sizes.merge(target)
-    const [browsing] = forBrowsing([file], applied, docs)
-    const conditions = revealConditions(file, browsing, filters, search, applied.get(file.path), indexedAt)
+    const [browsing] = forBrowsing([file], applied.latest, docs)
+    const conditions = revealConditions(file, browsing, filters, search, applied.latest.get(file.path), indexedAt)
     setFilters(conditions.filters)
     setSearch(conditions.search)
     setSelection(new Set([file.path]))
@@ -247,12 +267,13 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     }
   }
   async function activate(file: Asset) {
+    if (file.unavailable) return details(file)
     opening.current?.abort()
     const request = new AbortController()
     opening.current = request
     try {
       const info = file.local == null ? await sizes.resolve(file) : file
-      if (request.signal.aborted) return
+      if (request.signal.aborted || usage.getSnapshot().availability?.has(file.path)) return
       const tab = openFile(app, info)
       if (!tab) details(info)
       else await tab
@@ -261,7 +282,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     }
   }
   function preview(file: Asset, event: MouseEvent) {
-    if (popup && popup.kind !== 'preview') return
+    if (file.unavailable || (popup && popup.kind !== 'preview')) return
     const icon = event.currentTarget.getBoundingClientRect()
     const rect = root.current!.getBoundingClientRect()
     window.clearTimeout(timer.current)
@@ -285,11 +306,11 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
       y: (keyboard ? row.bottom : event.clientY) - rect.top })
   }
 
-  function usageCell(path: string) {
+  function usageCell(path: string, notice?: string) {
     const checked = state.latest.get(path)
     const changed = outdatedZero(byPath.get(path)!, checked, indexedAt)
     const title = checkDescription(checked) + (changed ? '\n发现更新的引用线索，请重新查询' : '')
-    return <div title={title} className="usage-count">
+    return <div title={notice ? title + '\n' + notice : title} className="usage-count">
       {pending.has(path) && '… '}
       {changed ? <small>新线索</small> : <>{checked?.historical && <small>历史 </small>}{displayCount(checked)}</>}
     </div>
@@ -307,7 +328,9 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
           {split > 0 && <small className="doc-parent">{group.title.slice(0, split)}</small>}
           <small className="group-count">{group.count ?? group.files.length}{documentGroup && ' 个文件'}</small>
         </button>
-    const file = sizes.merge(asset)
+    const live = byPath.get(asset.path)!
+    const file = sizes.merge({ ...live, detail: asset.detail })
+    const notice = systemFileNotice(file)
     return <div className="grid-row asset" data-row={index} role="option"
         aria-selected={selection.has(file.path)} tabIndex={0}
         onClick={event => {
@@ -326,30 +349,34 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         }}
         onContextMenu={event => contextMenu(event, { kind: 'menu', file })}>
         <div className="filename" style={{ paddingLeft: documentGroup ? 48 : 10 + Math.min(80, depth * 16 + (group.key ? 20 : 0)) }}>
-          <span className="file-icon" onMouseEnter={event => preview(file, event)} onMouseLeave={leave}>
-            <FileIcon file={file} />
+          <span className="file-icon" onMouseEnter={event => preview(file, event)} onMouseLeave={leave}
+            title={file.unavailable && (file.observed ? file.unavailable + ' · ' + date(file.observed) : '等待重新筛选')}>
+            {file.unavailable === '缺失' ? <FileWarning className="missing-icon" role="img" aria-label="缺失" />
+              : file.unavailable ? <FileQuestionMark role="img" aria-label="文件状态未确定" /> : <FileIcon file={file} />}
           </span>
           <span title={file.path}>{file.label}</span>{file.detail && <small title={file.detail}>{file.detail}</small>}
+          {notice && <small title={notice}>思源数据</small>}
         </div>
-        <div>{file.ext || '—'}</div><div>{sizes.get(file.path) ? bytes(file.size) : '…'}</div><div>{date(file.updated)}</div>
-        {usageCell(file.path)}
+        <div>{file.ext || '—'}</div><div>{file.unavailable ? '—' : sizes.get(file.path) ? bytes(file.size) : '…'}</div><div>{date(file.updated)}</div>
+        {usageCell(file.path, notice)}
       </div>
   }
 
+  const activeFile = popup && 'file' in popup && byPath.get(popup.file.path)
   return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
     <nav>
       {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
         aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{label}</span></button>)}
       <div className="search"><Search /><input type="text" aria-label="搜索文件或文档" placeholder="搜索文件或文档" value={search}
-        onChange={event => { apply(state.latest); setSearch(event.target.value) }} />
-        {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => { apply(state.latest); setSearch('') }}><X /></button>}
+        onChange={event => { apply(state); setSearch(event.target.value) }} />
+        {search && <button aria-label="清空搜索" title="清空搜索" onClick={() => { apply(state); setSearch('') }}><X /></button>}
       </div>
       <button className="filter-toggle" title="筛选" aria-label="筛选" aria-pressed={!!filterCount || popup?.kind === 'filters'}
         onClick={() => setPopup(popup?.kind === 'filters' ? undefined : { kind: 'filters' })}>
         <SlidersHorizontal />{filterCount || null}</button>
-      <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state.latest); reload() }}><RefreshCw /></button>
-      <button className="query-toggle" title="查询引用" aria-label="查询引用范围" aria-expanded={popup?.kind === 'check'}
-        onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>查询引用</span></button>
+      <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state); reload() }}><RefreshCw /></button>
+      <button className="query-toggle" title="检查引用和缺失文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
+        onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>检查</span></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
     <div className="body">
@@ -358,7 +385,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
           {columns.map(([key, label]) => <button key={key}
             title={key === 'references' ? '直接引用数。≥ 表示未查全，— 表示尚无确定计数。悬停数字查看时间。' : undefined}
             onClick={() => {
-            apply(state.latest)
+            apply(state)
             setAsc(key === sort ? !asc : key === 'label' || key === 'ext')
             setSort(key)
           }}>{label}{key === sort && (asc ? <ArrowUp /> : <ArrowDown />)}</button>)}
@@ -385,21 +412,22 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         {pendingSizes && ' · 完成后应用' + (sizeFilter ? '筛选' : '排序')}</span>}
       {(sizeError || dateError) && <span role="alert">{sizeError || dateError}，该范围未生效</span>}
       {message && <span>{message}</span>}
-      {changed && <button className="reapply" onClick={() => apply(state.latest)}>查询结果已更新，点击重新筛选</button>}
+      {changed && <button className="reapply" onClick={() => apply(state)}>应用最新检查结果</button>}
       {busy ? <CheckProgress state={state} cancel={usage.cancel} />
         : state.scope ? <button className="query-toggle result-summary" title="查看查询详情"
           onClick={() => setPopup(popup?.kind === 'summary' ? undefined : { kind: 'summary' })}>{summary}</button>
           : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
     </footer>
-    {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={assets.length}
+    {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
     {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}
-    {popup?.kind === 'filters' && <FilterPanel assets={assets} filters={filters} notebooks={state.notebooks}
-      change={value => { apply(state.latest); setFilters(value) }} />}
+    {popup?.kind === 'filters' && <FilterPanel assets={choices} filters={filters} notebooks={state.notebooks}
+      change={value => { apply(state); setFilters(value) }} />}
     {popup?.kind === 'folder' && <FolderMenu key={popup.path} popup={popup} />}
-    {popup && 'file' in popup && <FilePopup key={popup.kind + ':' + popup.file.path} popup={popup} sizes={sizes} close={dismiss} details={details} leave={leave}
-      open={activate} copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [popup.file]}
-      query={busy ? undefined : () => start('current', popup.file)}
+    {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
+      <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
+      open={activate} copy={copyLinks} selection={selection.has(popup.file.path) ? selected : [activeFile]}
+      query={busy ? undefined : () => start('current', activeFile)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
 }
@@ -428,6 +456,14 @@ function FilterPanel({ assets, filters, notebooks, change }: {
   }
   return <div className="popup filters">
     <header>筛选<button onClick={() => change(noFilters)}>重置</button></header>
+    <div className="choices">
+      <small>文件状态</small>
+      {(['全部', '存在', '缺失', '未确定'] as const).map(value => {
+        const availability = value === '全部' ? undefined : value
+        return <button key={value} aria-pressed={filters.availability === availability}
+          onClick={() => change({ ...filters, availability })}>{value}</button>
+      })}
+    </div>
     <small>文件类型</small>
     <div className="choices">{types.map(choice)}</div>
     <small>扩展名</small>
@@ -539,7 +575,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, copy, se
     doc.defaultView?.addEventListener('blur', () => gesture.abort(), { signal: gesture.signal })
   }
   useEffect(() => {
-    if (file.size != null || kind === 'menu') return
+    if (file.unavailable || file.size != null || kind === 'menu') return
     let active = true
     void sizes.resolve(file).then(data => { if (active) setInfo(data) })
     return () => { active = false }
@@ -547,11 +583,11 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, copy, se
   return <div ref={panel} className={'popup ' + kind} onMouseEnter={enter} onMouseLeave={leave}
     role={kind === 'properties' ? 'dialog' : undefined} aria-label={kind === 'properties' ? '属性' : undefined}>
     {kind === 'menu' && <>
-      <button onClick={() => copy(selection, true)}>复制为资源引用<small>{selection.length > 1 ? selection.length + ' 项' : 'Ctrl+C'}</small></button>
+      <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>复制为资源引用<small>{selection.length > 1 ? selection.length + ' 项' : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>查询此文件的引用<Link2 /></button>
       <CopyField label="文件名" value={file.name} caption="复制文件名" />
       <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
-      <button onClick={() => copy([file], false)}>复制 Markdown 链接</button>
+      <button disabled={!!file.unavailable || selection.some(item => !!item.unavailable)} onClick={() => copy([file], false)}>复制 Markdown 链接</button>
       <button onClick={() => details(file)}>属性<small>Alt+Enter</small></button>
     </>}
     {kind === 'properties' && <>

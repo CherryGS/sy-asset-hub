@@ -1,14 +1,20 @@
-import { inventory } from './workspace'
+import { bounded, discovery, negativeStat } from './discovery'
+import type { BlockLocation, FileInfo, FileStatus } from './assets'
+import { inventory, readOrder } from './workspace'
 import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
 
-export type UsageScope = 'current' | 'selected' | 'all'
+export type UsageScope = 'current' | 'selected' | 'all' | 'quick' | 'full' | 'combined'
+export type Finding = { status: FileStatus; time: number }
+export type Availability = ReadonlyMap<string, Finding | 'retired'>
+type DiscoveryReport = { candidates: number; missing: number; unresolved: string[]; excluded: string[] }
 export type Notebook = { id: string; name: string; closed: boolean; encrypted: boolean }
 type Owner = { notebook: string; rootID: string }
 export type NoteUsage = Owner & { blockID: string; type: string }
 export type ValueUsage = { avID: string; valueID: string; owners: Owner[] }
 
 export type Observation = {
+  finding?: Finding
   path: string
   time: number
   historical: boolean
@@ -21,7 +27,11 @@ export type Observation = {
 
 export type UsageSnapshot = {
   status: 'idle' | 'running' | 'canceling' | 'canceled' | 'done'
-  progress?: { phase: 'inventory' | 'notebooks' | 'lookup'; started: number; count: number }
+  availability?: Availability
+  discoveredDocs?: ReadonlyMap<string, BlockLocation>
+  databaseNames?: ReadonlyMap<string, string>
+  discovery?: DiscoveryReport
+  progress?: { phase: 'discovery' | 'verification' | 'inventory' | 'notebooks' | 'lookup'; started: number; count: number }
   scope?: UsageScope
   paths: readonly string[]
   time?: number
@@ -63,6 +73,9 @@ export class UsageService {
   private lifetime = new AbortController()
   private active?: AbortController
   private key?: string
+  private seen = new Map<string, number>()
+  private checked = new Map<string, number>()
+  private arrivals = new Set<(files: FileInfo[]) => void>()
   private saved = new Map<string, Observation>()
 
   constructor() {
@@ -80,6 +93,28 @@ export class UsageService {
     this.listeners.forEach(listener => listener())
   }
 
+  onRecovery(receive: (files: FileInfo[]) => void) {
+    this.arrivals.add(receive)
+    return () => { this.arrivals.delete(receive) }
+  }
+
+  noteFiles(files: FileInfo[]) {
+    const availability = new Map(this.snapshot.availability)
+    const recovered: FileInfo[] = []
+    for (const file of files) {
+      const order = readOrder(file)
+      if (order < (this.seen.get(file.path) ?? 0)) continue
+      this.seen.set(file.path, order)
+      if (order < (this.checked.get(file.path) ?? 0)) continue
+      if (availability.delete(file.path)) recovered.push(file)
+    }
+    if (recovered.length) {
+      this.arrivals.forEach(receive => receive(recovered))
+      this.update({ availability })
+      this.persist()
+    }
+  }
+
   private async restore() {
     const { signal } = this.lifetime
     try {
@@ -89,6 +124,14 @@ export class UsageService {
       if (result.code !== 0 || typeof dir !== 'string' || !dir.trim()) throw new Error()
       this.key = 'sy-asset-hub:usage:v1:' + dir
       const restored = restoreObservations(localStorage.getItem(this.key))
+      const availability = new Map(this.snapshot.availability)
+      let reconciled = false
+      for (const [path, old] of restored) {
+        if (!old.finding || availability.has(path)) continue
+        const newer = this.saved.get(path)
+        if (this.seen.has(path) || (newer?.complete && !newer.notes.length && !newer.values.length)) reconciled = true
+        else availability.set(path, old.finding)
+      }
       // A check may have finished while the workspace identity was loading.
       const previous = new Map(this.snapshot.previous)
       for (const [path, old] of restored) {
@@ -96,9 +139,8 @@ export class UsageService {
       }
       const pending = this.saved.size > 0
       this.saved = new Map([...restored, ...this.saved])
-      if (pending) this.persist()
-      if (!restored.size) return
-      this.update({ latest: new Map([...restored, ...this.snapshot.latest]), previous })
+      if (restored.size) this.update({ latest: new Map([...restored, ...this.snapshot.latest]), previous, availability })
+      if (pending || reconciled) this.persist()
     } catch {
       if (!signal.aborted) this.update({ memoryOnly: true })
     }
@@ -115,7 +157,10 @@ export class UsageService {
   private persist() {
     if (!this.key || this.snapshot.memoryOnly) return
     try {
-      localStorage.setItem(this.key, JSON.stringify([...this.saved.values()]))
+      localStorage.setItem(this.key, JSON.stringify([...this.saved.values()].map(row => {
+        const finding = this.snapshot.availability?.get(row.path)
+        return { ...row, finding: finding === 'retired' ? undefined : finding }
+      })))
     } catch {
       this.update({ memoryOnly: true })
     }
@@ -123,48 +168,121 @@ export class UsageService {
 
   async start(scope: UsageScope, paths: readonly string[], partial = false, inventoryPaths: readonly string[] = paths) {
     if (this.active || this.lifetime.signal.aborted) return
-    let targets = [...new Set(paths)]
-    const knownPaths = scope === 'all' ? undefined : new Set(inventoryPaths)
-    if (scope !== 'all' && !targets.length) return
+    const discovering = scope === 'quick' || scope === 'full' || scope === 'combined'
+    const workspace = scope === 'all' || discovering
+    let targets = workspace ? [] : [...new Set(paths)]
+    if (!workspace && !targets.length) return
     const controller = new AbortController()
     const { signal } = controller
     this.active = controller
     const started = Date.now()
-    this.update({ status: 'running', scope, paths: targets, issues: [], time: undefined,
-      progress: scope === 'all' ? { phase: 'inventory', started, count: 0 }
-        : { phase: 'notebooks', started, count: targets.length } })
+    const report: DiscoveryReport | undefined = discovering
+      ? { candidates: 0, missing: 0, unresolved: [], excluded: [] } : undefined
+    this.update({ status: 'running', scope, paths: targets, issues: [], time: undefined, discovery: undefined,
+      progress: { phase: workspace ? 'inventory' : 'notebooks', started, count: targets.length } })
     const issues: string[] = []
+    const directories = new Map<string, number>()
+    const scan = discovery(signal, issues)
+    const present = new Set<string>()
+    const ambiguous = new Set<string>()
     let batch: unknown
     let books: Map<string, Notebook> | undefined
     try {
-      if (scope === 'all') {
+      if (workspace) {
         try {
           const fresh = await inventory(signal, files => {
             if (!signal.aborted) this.update({ progress: { phase: 'inventory', started, count: files.length } })
-          })
+          }, undefined, discovering ? directories : undefined)
           signal.throwIfAborted()
-          targets = [...new Set(fresh.files.map(file => file.path))]
+          this.noteFiles(fresh.files)
+          for (const file of fresh.files) present.add(file.path)
           partial = fresh.partial
         } catch {
           partial = true
         }
         signal.throwIfAborted()
-        if (partial) issues.push('资源列表不完整，仅查询已列出的文件')
-        if (!targets.length) issues.push('未找到可查询的资源文件')
+        if (partial) issues.push('资源列表不完整，未列出的路径无法确认缺失')
+        if (scope === 'all' || scope === 'combined') targets = [...present]
         this.update({ paths: targets, issues: [...issues], progress: { phase: 'notebooks', started, count: targets.length } })
       }
-      const encoded = targets.map(requestPath).filter(path => !!path)
-      if (encoded.length) {
-        books = await readNotebooks(signal).catch(() => undefined)
-        signal.throwIfAborted()
-        this.update({ progress: { phase: 'lookup', started, count: encoded.length } })
-        batch = await post('/api/asset/findAssetReferences', signal, { paths: encoded })
+      books = await readNotebooks(signal).catch(() => undefined)
+      signal.throwIfAborted()
+      if (workspace) {
+        const union = new Set(targets)
+        if (report) {
+          report.excluded = [...books?.values() ?? []].filter(book => book.encrypted).map(book => book.name || book.id)
+          this.update({ progress: { phase: 'discovery', started, count: 0 } })
+          const candidates = await scan.collect(books, scope !== 'quick')
+          for (const path of candidates) if (!present.has(path)) union.add(path)
+        }
+        if (scope !== 'quick') {
+          for (const [path, entry] of this.snapshot.availability ?? []) if (entry !== 'retired') union.add(path)
+        }
+        if (report) {
+          await bounded(union, signal, async path => {
+            if (present.has(path)) return
+            try {
+              // A listed notebook-local file is outside the managed tree.
+              if (await scan.local(path)) union.delete(path)
+              else {
+                const encoded = requestPath(path)
+                if (!encoded || (encoded !== path && (present.has(encoded) || await scan.local(encoded)))) ambiguous.add(path)
+              }
+            } catch {
+              ambiguous.add(path)
+            }
+          })
+          report.candidates = [...union].filter(path => !present.has(path)).length
+        }
+        targets = [...union]
+        if (!targets.length && !report) issues.push('未找到可查询的资源文件')
       }
+      const encoded = targets.map(requestPath).filter(path => !!path)
+      this.update({ paths: targets, progress: { phase: 'lookup', started, count: encoded.length } })
+      if (encoded.length) batch = await post('/api/asset/findAssetReferences', signal, { paths: encoded })
+      signal.throwIfAborted()
     } catch {
-      // A rejected request and an interrupted read both lack a completed batch.
+      batch = undefined
     }
     if (this.active !== controller) return
     const time = Date.now()
+    const known = workspace ? new Set([...present, ...targets]) : new Set(inventoryPaths)
+    const results = interpretBatch(targets, batch, books, time, signal.aborted, known)
+    const verified = new Map<string, { order: number; finding: Finding }>()
+    if (report && !signal.aborted) {
+      const absent = results.filter(result => !present.has(result.path))
+      this.update({ progress: { phase: 'verification', started, count: absent.length } })
+      for (const result of absent) {
+        if (ambiguous.has(result.path) && (result.notes.length || result.values.length)) {
+          result.complete = false
+          result.notes = []
+          result.values = []
+          result.issues.push('无法排除笔记本私有资源或路径冲突')
+        }
+      }
+      await bounded(absent, signal, async result => {
+        const { path } = result
+        if (!result.notes.length && !result.values.length) {
+          if (!result.complete) report.unresolved.push(path)
+          return
+        }
+        if (partial) {
+          report.unresolved.push(path)
+          return
+        }
+        // Use the read of the nearest listed ancestor, even if later
+        // directories in the same inventory finished after an import.
+        let folder = path.slice(0, path.lastIndexOf('/'))
+        while (folder.includes('/') && !directories.has(folder)) folder = folder.slice(0, folder.lastIndexOf('/'))
+        const order = directories.get(folder)
+        const negative = await negativeStat(path, signal).catch(() => false)
+        if (signal.aborted || !order) return
+        if (!negative) report.unresolved.push(path)
+        verified.set(path, { order, finding: { status: negative ? '缺失' : '未确定', time } })
+      }).catch(() => { issues.push('部分路径尚未核实文件状态') })
+    }
+    if (this.active !== controller) return
+    const availability = new Map(this.snapshot.availability)
     const latest = new Map<string, Observation>()
     for (const [path, old] of this.snapshot.latest) {
       latest.set(path, old.historical ? old : { ...old, historical: true })
@@ -173,23 +291,51 @@ export class UsageService {
     const problems = new Set(issues)
     if (signal.aborted) problems.add('查询已取消')
     let changed = false
-    const allPaths = knownPaths ?? new Set(targets)
-    for (const result of interpretBatch(targets, signal.aborted ? undefined : batch, books, time, signal.aborted, allPaths)) {
+    for (const result of results) {
+      const { path } = result
       result.issues.forEach(issue => problems.add(issue))
-      const old = this.saved.get(result.path)
-      if (old) previous.set(result.path, { ...old, historical: true })
-      latest.set(result.path, result)
+      const old = this.saved.get(path)
+      if (old) previous.set(path, { ...old, historical: true })
+      latest.set(path, result)
       if (result.complete || result.notes.length || result.values.length) {
-        this.saved.set(result.path, result)
+        this.saved.set(path, result)
         changed = true
       }
+      if (result.complete && !result.notes.length && !result.values.length && availability.has(path)) {
+        availability.set(path, 'retired')
+      }
+      const proof = verified.get(path)
+      if (!proof || proof.order < (this.seen.get(path) ?? 0)) continue
+      if (proof.finding.status === '缺失') report!.missing++
+      else if (availability.has(path) || this.seen.has(path)) continue
+      this.checked.set(path, proof.order)
+      availability.set(path, proof.finding)
     }
-    if (changed) this.persist()
+    // Keep display labels only for confirmed sources. Closed notebooks are
+    // absent from the live index and standalone databases have no carrier.
+    const discoveredDocs = new Map(this.snapshot.discoveredDocs)
+    const databaseNames = new Map(this.snapshot.databaseNames)
+    for (const result of results) {
+      for (const { rootID, notebook } of result.notes) {
+        const doc = scan.documents.get(rootID)
+        if (doc?.box === notebook) discoveredDocs.set(rootID, doc)
+      }
+      for (const { avID, owners } of result.values) {
+        const name = scan.databaseNames.get(avID)
+        if (name) databaseNames.set(avID, name)
+        for (const { rootID, notebook } of owners) {
+          const doc = scan.documents.get(rootID)
+          if (doc?.box === notebook) discoveredDocs.set(rootID, doc)
+        }
+      }
+    }
     this.active = undefined
     this.update({
-      status: signal.aborted ? 'canceled' : 'done', issues: [...problems], latest, previous,
+      status: signal.aborted ? 'canceled' : 'done', issues: [...problems], latest, previous, availability, discovery: report,
+      discoveredDocs, databaseNames,
       time, progress: undefined, notebooks: books ?? this.snapshot.notebooks,
     })
+    if (changed) this.persist()
   }
 
   cancel = () => {
@@ -202,6 +348,7 @@ export class UsageService {
     this.lifetime.abort()
     this.active?.abort()
     this.active = undefined
+    this.arrivals.clear()
     this.listeners.clear()
   }
 }

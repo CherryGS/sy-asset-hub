@@ -54,5 +54,5 @@ export function matchesUsage(file: Asset, checked: Observation | undefined, inde
     }
   }
   if (sources.size || notebook) return false
-  return !status || status === (checked?.complete ? '无引用' : '未确定')
+  return !status || status === (checked?.complete && !file.unavailable ? '无引用' : '未确定')
 }

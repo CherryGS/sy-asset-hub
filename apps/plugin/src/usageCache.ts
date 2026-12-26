@@ -36,7 +36,11 @@ export function restoreObservations(raw: string | null) {
     if (!requestPath(path) || saved.has(path) || !Number.isSafeInteger(time) || time < 1 || time > Date.now()
       || !Array.isArray(notes) || !Array.isArray(values) || complete !== (labels(issues).length === 0)
       || (!complete && !notes.length && !values.length)) throw new Error()
+    const finding = row.finding as Observation['finding']
+    if (finding && (!Number.isSafeInteger(finding.time) || finding.time < 1 || finding.time > Date.now()
+      || !['缺失', '未确定'].includes(finding.status) || (!notes.length && !values.length))) throw new Error()
     saved.set(path, {
+      ...(finding ? { finding } : {}),
       path, time, complete, issues, excluded: labels(excluded), historical: true,
       notes: notes.map(note), values: values.map(value),
     })

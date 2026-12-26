@@ -21,6 +21,8 @@ function progressText({ progress, scope, status }: UsageSnapshot) {
   if (status === 'canceling') return '正在取消…'
   if (!progress || !scope) return '正在查询…'
   const { phase, count } = progress
+  if (phase === 'discovery') return scopeNames[scope] + ' · 收集路径…'
+  if (phase === 'verification') return '核实文件状态 · ' + count + ' 个路径'
   if (phase === 'inventory') return count ? '清点目录 · 已发现 ' + count + ' 个文件' : '正在清点资源目录…'
   if (phase === 'notebooks') return '正在读取笔记本列表…'
   return scopeNames[scope] + ' · 核对引用' + (scope === 'current' ? '' : '（' + count + ' 个文件）')
@@ -79,6 +81,7 @@ export function CheckMenu({ state, current, size, total, partial, start, cancel 
 }) {
   if (checking(state)) return <div className="popup check-menu"><CheckProgress state={state} cancel={cancel} /></div>
   return <div className="popup check-menu">
+    <small>查询引用</small>
     <button disabled={!current} title={current?.path} onClick={() => start('current')}>
       当前文件<small>{current?.label || '未选择'}</small>
     </button>
@@ -86,13 +89,17 @@ export function CheckMenu({ state, current, size, total, partial, start, cancel 
     <button onClick={() => start('all')} title="重新读取整个 assets 目录，不受当前搜索和筛选影响">
       全部资源<small>{partial ? '重新读取目录' : '不限筛选 · ' + total + ' 个'}</small>
     </button>
+    <small>全工作空间 · 不限筛选</small>
+    <button onClick={() => start('quick')}>快速检查缺失<small>打开的笔记本</small></button>
+    <button onClick={() => start('full')}>完整检查缺失<small>含已关闭和数据库</small></button>
+    <button onClick={() => start('combined')}>检查引用与缺失<small>全部资源</small></button>
     <p>检查已保存的普通笔记本（含已关闭）和数据库，可能需要一些时间。</p>
   </div>
 }
 
 function summarize(state: UsageSnapshot) {
   let complete = 0
-  const excluded = new Set<string>()
+  const excluded = new Set<string>(state.discovery?.excluded)
   const reasons = new Map<string, string[]>()
   for (const path of state.paths) {
     const item = state.latest.get(path)
@@ -132,7 +139,15 @@ export function CheckSummary({ state, close }: { state: UsageSnapshot; close: ()
   return <div className="popup check-summary" role="dialog" aria-label="查询详情">
     <header>查询详情<button aria-label="关闭详情" onClick={close}><X /></button></header>
     <strong>{state.scope && scopeNames[state.scope]} · {state.status === 'canceled' ? '已取消' : '查询结束'}</strong>
-    <p>{date(state.time)} · {complete} 个已查全，{state.paths.length - complete} 个未查全</p>
+    {state.discovery && <>
+      <p>{state.scope === 'quick' ? '仅从已打开的笔记本发现缺失线索，未检查关闭的笔记本和独立数据库中的新路径。'
+        : '从打开的笔记本、已关闭的普通笔记本文档和数据库发现线索。仅识别支持的链接及资源字段。'}</p>
+      <p>候选 {state.discovery.candidates} 个 · 本次确认缺失 {state.discovery.missing} 个</p>
+      {!!state.discovery.unresolved.length && <Disclosure summary={'文件状态未确定（' + state.discovery.unresolved.length + '）'}>
+        <ReferenceRows items={state.discovery.unresolved}>{path => <small key={path}>{path}</small>}</ReferenceRows>
+      </Disclosure>}
+    </>}
+    <p>{date(state.time)} · 引用核对 {complete} 个已查全，{state.paths.length - complete} 个未查全</p>
     {state.issues.filter(reason => !reasons.has(reason)).map(reason => <p key={reason}>{reason}</p>)}
     {[...reasons].map(([reason, paths]) => <Disclosure key={reason} summary={reason + '（' + paths.length + '）'}>
       <ReferenceRows items={paths}>{path => <small key={path}>{path}</small>}</ReferenceRows>
@@ -237,7 +252,8 @@ export function Findings({ context, file, observation }: {
       const field = db?.values.find(cell => cell.id.endsWith('/' + value.valueID))?.field
       const detail = (field ? '字段 · ' + field : '单元格') + (values.length > 1 ? ' · ' + value.valueID.slice(-7) : '')
       return <Fragment key={value.avID + '/' + value.valueID}>
-        <DatabaseRow name={db?.name || value.avID} detail={detail} title={value.avID + '\n' + value.valueID} />
+        <DatabaseRow name={db?.name || context.state.databaseNames?.get(value.avID) || value.avID}
+          detail={detail} title={value.avID + '\n' + value.valueID} />
         {!value.owners.length && <p>暂无已知嵌入位置</p>}
         <ReferenceRows items={value.owners}>{owner => {
           const blocks = db?.embeddings.filter(x => x.root_id === owner.rootID && x.box === owner.notebook)

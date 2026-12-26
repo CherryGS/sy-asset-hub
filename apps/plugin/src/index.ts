@@ -6,6 +6,7 @@ import { editorMenus } from './editor'
 import { managedFiles, reference } from './managedFile'
 
 const tabType = 'asset-hub'
+const tabIcon = 'iconFolder'
 
 export default class AssetHubPlugin extends Plugin {
   private readonly tabs = new Map<Element, ReturnType<typeof mountTab>>()
@@ -18,7 +19,7 @@ export default class AssetHubPlugin extends Plugin {
     const { tabs, displayName, app, arrivals } = this
     // SiYuan restores missing custom data as {} and compares it when reusing tabs.
     const open = () => openTab({
-      app, custom: { id: this.name + tabType, icon: 'iconFolder', title: displayName, data: {} },
+      app, custom: { id: this.name + tabType, icon: tabIcon, title: displayName, data: {} },
     })
     this.stopMenus = editorMenus(this.eventBus, async request => {
       const tab = await open()
@@ -64,12 +65,10 @@ export default class AssetHubPlugin extends Plugin {
         }
       },
     })
-    this.addCommand({
-      langKey: 'openAssetHub',
-      langText: displayName,
-      callback: () => {
-        void open()
-      },
+    const openAssetHub = () => { void open() }
+    this.addCommand({ langKey: 'openAssetHub', langText: displayName, callback: openAssetHub })
+    this.addTopBar({
+      id: tabType, position: 'right', icon: tabIcon, title: displayName, callback: openAssetHub,
     })
   }
 

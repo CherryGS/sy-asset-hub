@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { catalog, groups } from './assets'
-import { displayCount, forBrowsing, listChanged } from './observations'
+import { displayCount, forBrowsing, listChanged, systemFileNotice } from './observations'
 import type { Observation } from './usage'
 
 const path = 'assets/f.png'
@@ -21,6 +21,17 @@ it('shows a zero only for a complete empty observation and keeps a lower bound f
   expect(displayCount(observation)).toBe('0')
   expect(displayCount(result)).toBe('3')
   expect(displayCount({ ...result, complete: false })).toBe('≥3')
+})
+
+it.each([
+  ['ocr-texts.json', 'OCR'],
+  ['android-notification-texts.txt', 'Android 保活通知'],
+])('identifies only the existing workspace system file %s', (name, purpose) => {
+  const path = 'assets/' + name
+  expect(systemFileNotice({ path })).toContain(purpose)
+  expect(systemFileNotice({ path, unavailable: '缺失' })).toBeUndefined()
+  expect(systemFileNotice({ path: 'assets/sub/' + name })).toBeUndefined()
+  expect(systemFileNotice({ path: 'assets/copy-' + name })).toBeUndefined()
 })
 
 it('offers reapplication only when associations affect the displayed groups or ordering', () => {

@@ -1,11 +1,37 @@
-import type { Asset, BlockLocation, Database, Group } from './assets'
-import type { Observation, UsageSnapshot } from './usage'
+import { describe, type Asset, type BlockLocation, type Database, type Group } from './assets'
+import type { Availability, Observation, UsageSnapshot } from './usage'
 import { date } from './format'
 
-export const scopeNames = { current: '当前文件', selected: '已选文件', all: '全部资源' }
+export const scopeNames = { current: '当前文件', selected: '已选文件', all: '全部资源',
+  quick: '快速检查缺失', full: '完整检查缺失', combined: '引用与缺失' }
+
+// Membership follows the last applied check. Actions always use current
+// evidence, including the interval before a retired row leaves the list.
+export function mixedAssets(files: Asset[], availability: Availability = new Map(), pending = false) {
+  const rows = new Map(files.map(file => [file.path, file]))
+  for (const [path, finding] of availability) {
+    if (finding === 'retired') {
+      rows.delete(path)
+      if (pending) {
+        rows.set(path, describe({ path, unavailable: '未确定' }))
+      }
+    } else rows.set(path, describe({ path, unavailable: finding.status, observed: finding.time }))
+  }
+  return rows
+}
 
 export function checking(state: UsageSnapshot) {
   return state.status === 'running' || state.status === 'canceling'
+}
+
+export function systemFileNotice(file: Pick<Asset, 'path' | 'unavailable'>) {
+  if (file.unavailable) return
+  if (file.path === 'assets/ocr-texts.json') {
+    return '思源用此文件保存图片的 OCR 识别结果。即使引用数为 0，也建议保留。'
+  }
+  if (file.path === 'assets/android-notification-texts.txt') {
+    return '思源用此文件设置 Android 保活通知。删除文件会关闭该通知，建议保留。'
+  }
 }
 
 export function checkDescription(result?: Observation) {
@@ -21,7 +47,10 @@ export function summaryLabel(state: UsageSnapshot) {
     const result = state.latest.get(path)
     return result?.complete && !result.historical
   })
-  const coverage = state.status === 'canceled' ? '已取消' : complete ? '已查全' : '未查全'
+  const report = state.discovery
+  const coverage = state.status === 'canceled' ? '已取消' : report
+    ? '缺失 ' + report.missing + (report.unresolved.length || state.issues.length ? ' · 有未确定项' : '')
+    : complete ? '已查全' : '未查全'
   return [state.scope && scopeNames[state.scope], coverage, state.time && date(state.time), state.memoryOnly && '仅本次'].filter(Boolean).join(' · ')
 }
 

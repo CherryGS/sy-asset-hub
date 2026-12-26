@@ -10,7 +10,7 @@ export function revealConditions(file: Asset, browsing: Asset, filters: Conditio
     !!results([browsing], text, { ...noFilters, unit: filters.unit, ...subset }, 'label', true).length
   let next = filters
   const { sizeError, dateError } = filterRanges(filters)
-  for (const key of ['types', 'folder', 'minimum', 'maximum', 'from', 'through', 'unknownSize', 'unknownDate'] as const) {
+  for (const key of ['availability', 'types', 'folder', 'minimum', 'maximum', 'from', 'through', 'unknownSize', 'unknownDate'] as const) {
     if (sizeError && (key === 'minimum' || key === 'maximum')) continue
     if (dateError && (key === 'from' || key === 'through')) continue
     if (!matches({ [key]: filters[key], recursive: filters.recursive })) next = { ...next, [key]: noFilters[key] }

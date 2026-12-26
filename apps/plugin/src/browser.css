@@ -245,6 +245,9 @@ footer .result-summary, .reapply { color: var(--primary); white-space: normal; t
 }
 .popup header { margin: -8px -8px 10px; padding-left: 8px; }
 .check-menu { right: 10px; top: 41px; padding: 5px; width: 272px; max-height: calc(100% - 48px); }
+.check-menu > small { display: block; padding: 6px 9px 3px; color: var(--muted-foreground); }
+.check-menu > button + small { margin-top: 4px; border-top: 1px solid var(--border); }
+.missing-icon, .locations p.unavailable, .property-body .unavailable { color: var(--destructive); }
 .check-menu > button { width: 100%; justify-content: space-between; padding: 6px 9px; }
 .check-menu > button small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .check-menu > p { margin: 4px 8px 2px; padding-top: 6px; border-top: 1px solid var(--border); }

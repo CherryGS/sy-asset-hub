@@ -20,6 +20,7 @@ export function orderedSelection(groups: Group[], selection: ReadonlySet<string>
 export function resourceLinks(files: Asset[], inventory: ReadonlyMap<string, Asset>, inlineImages: boolean) {
   const links: string[] = []
   for (const file of files) {
+    if (file.unavailable || inventory.get(file.path)?.unavailable) return
     // SiYuan parses ordinary pasted text as Markdown. Escape each path
     // component separately so punctuation cannot end a link or add a query.
     const href = file.path.split('/').map(segment => encodeURIComponent(segment)

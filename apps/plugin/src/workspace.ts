@@ -1,7 +1,7 @@
 import type { APIPOSTRoutes } from 'siyuan'
 import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
 
-type Route = '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
+type Route = '/api/asset/getMissingAssets' | '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
   | '/api/asset/resolveAssetPath' | '/api/system/getWorkspaceInfo'
   | '/api/notebook/openNotebook' | '/api/block/getBlockInfo' | '/api/notebook/lsNotebooks'
 
@@ -24,7 +24,18 @@ export async function locateBlock(id: string, notebook: string, signal: AbortSig
   return block?.box === notebook
 }
 
-export async function inventory(signal: AbortSignal, progress?: (files: FileInfo[]) => void, preferred?: string) {
+// A slow listing must not undo a more recent targeted import or check.
+let generation = 0
+export const beginRead = () => ++generation
+const versions = new WeakMap<FileInfo, number>()
+export function observedFile(file: FileInfo, order: number) {
+  versions.set(file, order)
+  return file
+}
+export const readOrder = (file: FileInfo) => versions.get(file) ?? 0
+
+export async function inventory(signal: AbortSignal, progress?: (files: FileInfo[]) => void, preferred?: string,
+  directories?: Map<string, number>) {
   const files: FileInfo[] = []
   let nextUpdate = 0
   let reported = 0
@@ -32,13 +43,16 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
   async function read(folder: string) {
     signal.throwIfAborted()
     try {
+      const order = beginRead()
       const entries = await post('/api/file/readDir', { path: '/data/' + folder }, signal)
       if (!Array.isArray(entries)) throw new Error('Invalid directory')
-      return entries
+      directories?.set(folder, order)
+      if (directories && entries.some(entry => entry?.isSymlink !== false || typeof entry.isDir !== 'boolean')) partial = true
+      return { entries, order }
     } catch (error) {
       if (signal.aborted || folder === 'assets') throw error
       partial = true
-      return []
+      return { entries: [], order: 0 }
     }
   }
   // Follow the preferred branch only through verified directory entries. This
@@ -52,13 +66,14 @@ export async function inventory(signal: AbortSignal, progress?: (files: FileInfo
     const listings = await Promise.all(batch.map(read))
     signal.throwIfAborted()
     for (const [index, folder] of batch.entries()) {
-      for (const entry of listings[index]) {
+      const { entries, order } = listings[index]
+      for (const entry of entries) {
         if (!entry || entry.isSymlink || typeof entry.name !== 'string' || !safeSegment(entry.name)) {
           partial = true
           continue
         }
         const path = folder + '/' + entry.name
-        if (!entry.isDir) files.push({ path, updated: entry.updated ? entry.updated * 1000 : undefined })
+        if (!entry.isDir) files.push(observedFile({ path, updated: entry.updated ? entry.updated * 1000 : undefined }, order))
         else if (preferred === path || preferred?.startsWith(path + '/')) priority = path
         else queue.push(path)
       }
@@ -180,7 +195,7 @@ export async function metadata(file: FileInfo, signal: AbortSignal): Promise<Fil
 export const raster = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']
 
 export function canPreview(file: Asset) {
-  return file.local && raster.includes(file.ext) && !!file.size && file.size <= 5 * 1024 * 1024
+  return !file.unavailable && file.local && raster.includes(file.ext) && !!file.size && file.size <= 5 * 1024 * 1024
 }
 
 export async function imageBlob(path: string, size: number, ext: string, signal: AbortSignal) {

@@ -1,4 +1,7 @@
+export type FileStatus = '缺失' | '未确定'
 export type FileInfo = {
+  unavailable?: FileStatus
+  observed?: number
   path: string
   updated?: number
   size?: number
@@ -50,7 +53,7 @@ export function resolveHint(path: string, inventory: Pick<ReadonlySet<string>, '
   return literal ? path : undefined
 }
 
-function describe(file: FileInfo) {
+export function describe(file: FileInfo) {
   const split = file.path.lastIndexOf('/')
   const folder = file.path.slice(0, split)
   const name = file.path.slice(split + 1)
@@ -115,6 +118,7 @@ function matchesDoc(hint: BlockLocation, query: string) {
 
 export const units = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }
 export type Filters = {
+  availability?: FileStatus | '存在'
   types: ReadonlySet<string>
   folder: string
   recursive: boolean
@@ -165,6 +169,7 @@ export function results(assets: Asset[], search: string, filters: Filters, key: 
   const folder = folderPath(filters.folder)
   const { min, max, start, end, sizeError, dateError } = filterRanges(filters)
   const matches = assets.filter(file => {
+    if (filters.availability && (file.unavailable ?? '存在') !== filters.availability) return false
     if (types.size && !types.has(file.category) && !types.has('.' + file.ext)) return false
     if (folder && file.folder !== folder && !(recursive && file.folder.startsWith(folder + '/'))) return false
     if (unknownSize && file.size != null) return false

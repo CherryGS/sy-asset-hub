@@ -3,7 +3,7 @@ import { ChevronRight, File, FileArchive, FileAudio, FileCode, FileImage, FileTe
 import type { Asset } from './assets'
 import { canPreview, imageBlob } from './workspace'
 import { DatabaseRow, Disclosure, DocumentLinks, Findings, ReferenceRows, type LookupContext } from './Lookup'
-import { checkDescription, checking, displayCount } from './observations'
+import { checkDescription, checking, displayCount, systemFileNotice } from './observations'
 import { bytes, date, excerptText } from './format'
 import { CopyField } from './CopyField'
 
@@ -57,6 +57,7 @@ export function Details({ file }: { file: Asset }) {
       <dt>文件名</dt><dd><CopyField label="文件名" value={file.name} /></dd>
       <dt>资源路径</dt><dd><CopyField label="资源路径" value={file.path} /></dd>
     </dl>
+    {file.unavailable && <p className="unavailable">{file.unavailable} {file.observed && date(file.observed)}</p>}
     <small>{file.category} · {bytes(file.size)} · {date(file.updated)}{file.local === false && ' · 未下载'}</small>
   </>
 }
@@ -131,7 +132,10 @@ export function References({ files, context, query, status, width, resize, close
       {!!files.length && status && <p>{status}</p>}
       <ReferenceRows items={files}>{file => {
         const result = state.latest.get(file.path)
+        const notice = systemFileNotice(file)
         const content = <>
+          {notice && <p>{notice}</p>}
+          {file.unavailable && <p className="unavailable">文件{file.unavailable} {file.observed ? date(file.observed) : '· 等待重新筛选'}</p>}
           {pending.has(file.path) && <p>正在查询，原有结果仅供参考。</p>}
           <FileReferences key={result?.time} file={file} context={context} status={status} />
         </>

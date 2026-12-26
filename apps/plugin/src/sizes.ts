@@ -7,6 +7,7 @@ export function sizeQueue(read = metadata) {
   const inventory = new Map<string, FileInfo>()
   const request = new AbortController()
   const { signal } = request
+  let blocked: ReadonlyMap<string, unknown> = new Map()
   const started = new Set<string>()
   const measured = new Map<string, FileInfo>()
   const listeners = new Set<() => void>()
@@ -42,13 +43,21 @@ export function sizeQueue(read = metadata) {
       }
       if (!path) break
       started.add(path)
+      if (blocked.has(path)) {
+        actions.get(path)?.forEach(resolve => resolve({ path }))
+        actions.delete(path)
+        measured.set(path, { path })
+        timer ??= setTimeout(publish, 80)
+        continue
+      }
       running++
       const file = inventory.get(path)!
       void read(file, signal).catch(() => file).then(info => {
         if (signal.aborted) return
         running--
         // A settled entry with no size is unavailable. An absent entry is pending.
-        measured.set(path, info)
+        if (inventory.get(path) !== file) { pump(); return }
+        measured.set(path, blocked.has(path) ? { path } : info)
         actions.get(path)?.forEach(resolve => resolve(info))
         actions.delete(path)
         timer ??= setTimeout(publish, 80)
@@ -57,6 +66,23 @@ export function sizeQueue(read = metadata) {
     }
   }
   return {
+    availability(paths: ReadonlyMap<string, unknown> = new Map()) {
+      for (const path of blocked.keys()) {
+        const file = inventory.get(path)
+        if (!file || paths.has(path)) continue
+        inventory.set(path, { path })
+        started.delete(path)
+        measured.delete(path)
+        remaining.push(path)
+      }
+      blocked = paths
+      for (const path of paths.keys()) {
+        if (measured.has(path)) measured.set(path, { path })
+      }
+      selected = selection.values()
+      timer ??= setTimeout(publish, 80)
+      pump()
+    },
     append(files: FileInfo[]) {
       for (const file of files) {
         if (inventory.has(file.path)) continue
@@ -74,6 +100,7 @@ export function sizeQueue(read = metadata) {
     progress: () => published,
     get: (path: string) => measured.get(path),
     merge(file: Asset) {
+      if (file.unavailable) return file
       const info = measured.get(file.path)
       return info ? { ...file, ...info } : file
     },
@@ -89,7 +116,7 @@ export function sizeQueue(read = metadata) {
     },
     // Explicit open and properties share in-flight reads with the viewport.
     async resolve(file: Asset) {
-      if (signal.aborted || !inventory.has(file.path)) return file
+      if (file.unavailable || blocked.has(file.path) || signal.aborted || !inventory.has(file.path)) return file
       const info = measured.get(file.path) ?? await new Promise<FileInfo>(resolve => {
         const waiting = actions.get(file.path) ?? new Set()
         waiting.add(resolve)
