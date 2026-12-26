@@ -1,0 +1,19 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { collectRuntimeNotices } from "./lib/license-notices.mjs";
+import { packagePlugin } from "./lib/marketplace.mjs";
+
+const { values } = parseArgs({ options: { tag: { type: "string" } } });
+const repository = resolve(import.meta.dirname, "..");
+const plugin = resolve(repository, "apps/plugin");
+const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+const result = packagePlugin({
+  distribution: resolve(plugin, "dist"),
+  expectedManifest: json(resolve(plugin, "public/plugin.json")),
+  expectedPackage: json(resolve(plugin, "package.json")),
+  repository,
+  runtimeNotices: collectRuntimeNotices(plugin),
+  tag: values.tag,
+});
+console.log(JSON.stringify(result, null, 2));

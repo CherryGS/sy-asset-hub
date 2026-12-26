@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { unzipSync } from "fflate";
+import { packagePlugin } from "./lib/marketplace.mjs";
+
+function fixture(t) {
+  const base = resolve(tmpdir());
+  const root = mkdtempSync(join(base, "asset-hub-zip-"));
+  t.after(() => {
+    assert.equal(dirname(resolve(root)), base);
+    assert.ok(root.startsWith(join(base, "asset-hub-zip-")));
+    rmSync(root, { recursive: true, force: true });
+  });
+  const distribution = join(root, "dist");
+  const manifest = JSON.parse(readFileSync(new URL("../apps/plugin/public/plugin.json", import.meta.url)));
+  const pkg = JSON.parse(readFileSync(new URL("../apps/plugin/package.json", import.meta.url)));
+  mkdirSync(distribution);
+  writeFileSync(join(distribution, "index.js"), "module.exports = Plugin");
+  writeFileSync(join(distribution, "plugin.json"), JSON.stringify(manifest));
+  writeFileSync(join(root, "README.md"), "Asset Hub");
+  writeFileSync(join(root, "README_zh_CN.md"), "资源中心");
+  const build = (overrides) => packagePlugin({
+    repository: root, distribution, expectedManifest: manifest, expectedPackage: pkg,
+    runtimeNotices: "Library notices", tag: "v" + pkg.version, ...overrides,
+  });
+  return { root, distribution, manifest, build };
+}
+
+test("the package is deterministic and has only the runtime, docs and notices at its root", (t) => {
+  const { build, manifest } = fixture(t);
+  const first = build();
+  const second = build();
+  assert.equal(first.sha256, second.sha256);
+  const files = unzipSync(readFileSync(first.path));
+  assert.deepEqual(Object.keys(files).sort(), [
+    "README.md", "README_zh_CN.md", "index.js", "plugin.json", "third-party-runtime.txt",
+  ]);
+  assert.deepEqual(JSON.parse(Buffer.from(files["plugin.json"])), manifest);
+  assert.equal(Buffer.from(files["README_zh_CN.md"]).toString(), "资源中心");
+});
+
+test("version mismatches, stale builds and missing assets leave a validated package intact", (t) => {
+  const { build, manifest, distribution } = fixture(t);
+  const { path } = build();
+  const bytes = readFileSync(path);
+  assert.throws(() => build({ tag: "vwrong" }), /tag must match/);
+  assert.throws(() => build({ expectedPackage: { name: manifest.name, version: "different" } }), /versions/);
+  assert.throws(() => build({ expectedManifest: { ...manifest, version: "different" } }), /Rebuild/);
+  rmSync(join(distribution, "index.js"));
+  assert.throws(() => build(), /index.js/);
+  assert.deepEqual(readFileSync(path), bytes);
+});
+
+test("unexpected files and hard-linked output are rejected", (t) => {
+  const { root, distribution, build } = fixture(t);
+  const extra = join(distribution, "secret.txt");
+  writeFileSync(extra, "unrelated");
+  assert.throws(() => build(), /Unexpected build file/);
+  rmSync(extra);
+  const other = join(root, "other.zip");
+  writeFileSync(other, "keep");
+  linkSync(other, join(distribution, "package.zip"));
+  assert.throws(() => build(), /Invalid package.zip/);
+  assert.equal(readFileSync(other, "utf8"), "keep");
+});

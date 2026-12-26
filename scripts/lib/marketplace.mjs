@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { unzipSync, zipSync } from "fflate";
+
+const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const docs = ["README.md", "README_zh_CN.md"];
+const outputs = ["index.js", "plugin.json"];
+
+export function validateMarketplaceManifest(manifest, pkg, tag) {
+  assert.match(manifest.name, /^[a-z0-9-]+$/);
+  assert.equal(manifest.name, pkg.name, "Plugin and package names must agree");
+  assert.equal(manifest.version, pkg.version, "Plugin and package versions must agree");
+  assert.match(manifest.version, semver);
+  if (tag !== undefined) assert.equal(tag, "v" + manifest.version, "Release tag must match plugin version");
+  assert.ok(manifest.author?.trim(), "An author is required");
+  assert.match(manifest.url, /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[a-z0-9-]+$/, "Expected GitHub repository URL");
+  assert.ok(manifest.url.endsWith("/" + manifest.name), "Expected a repository matching the plugin ID");
+  assert.match(manifest.minAppVersion, semver);
+  for (const field of ["displayName", "description", "readme"]) {
+    const labels = manifest[field];
+    assert.ok(labels?.default, "Missing " + field + ".default");
+    for (const [locale, text] of Object.entries(labels)) {
+      if (locale !== "default") assert.equal(Intl.getCanonicalLocales(locale)[0], locale);
+      assert.ok(typeof text === "string" && text.trim(), "Invalid " + field);
+      if (field === "readme") assert.ok(docs.includes(text), "Unexpected readme path");
+    }
+  }
+}
+
+function readAsset(directory, name) {
+  const path = join(directory, name);
+  const stat = lstatSync(path);
+  assert.ok(stat.isFile() && stat.nlink === 1 && stat.size > 0, "Invalid package asset " + name);
+  return readFileSync(path);
+}
+
+export function packagePlugin({ repository, distribution, expectedManifest, expectedPackage, runtimeNotices, tag }) {
+  assert.ok(lstatSync(distribution).isDirectory(), "Expected a local build directory");
+  // The stylesheet lives in the JS bundle and is mounted in a ShadowRoot.
+  // Never copy a whole working directory or a previous archive into the ZIP.
+  for (const name of readdirSync(distribution)) {
+    assert.ok(outputs.includes(name) || name === "package.zip", "Unexpected build file " + name);
+  }
+  const entries = {};
+  for (const name of outputs) entries[name] = readAsset(distribution, name);
+  const manifest = JSON.parse(entries["plugin.json"].toString("utf8"));
+  assert.deepEqual(manifest, expectedManifest, "Rebuild after changing plugin.json");
+  validateMarketplaceManifest(manifest, expectedPackage, tag);
+  for (const name of docs) entries[name] = readAsset(repository, name);
+  assert.ok(runtimeNotices.trim(), "Missing third-party notices");
+  entries["third-party-runtime.txt"] = Buffer.from(runtimeNotices);
+
+  const archive = zipSync(entries, { level: 6, mtime: new Date(1980, 0, 1) });
+  const files = unzipSync(archive);
+  assert.deepEqual(Object.keys(files).sort(), Object.keys(entries).sort());
+  for (const [name, original] of Object.entries(entries)) {
+    assert.ok(original.equals(files[name]), "Archive content mismatch " + name);
+  }
+  const path = join(distribution, "package.zip");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  assert.ok(!stat || (stat.isFile() && stat.nlink === 1), "Invalid package.zip output");
+  writeFileSync(path, archive);
+  return {
+    path, version: manifest.version, files: Object.keys(entries), bytes: archive.length,
+    sha256: createHash("sha256").update(archive).digest("hex"),
+  };
+}

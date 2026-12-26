@@ -1,10 +1,17 @@
 {
   "name": "sy-asset-hub",
-  "version": "0.0.0",
+  "author": "CherryGS",
+  "url": "https://github.com/CherryGS/sy-asset-hub",
+  "version": "0.1.0",
   "minAppVersion": "3.8.5",
   "backends": ["all"],
   "frontends": ["desktop", "desktop-window", "browser-desktop"],
   "disabledInPublish": true,
-  "displayName": { "default": "Asset Hub", "zh_CN": "资源中心" },
-  "description": { "default": "A workspace for SiYuan assets.", "zh_CN": "浏览工作空间中的资源文件和索引关联文档。" }
+  "displayName": { "default": "Asset Hub", "zh-CN": "资源中心" },
+  "description": {
+    "default": "Browse SiYuan assets, inspect references and check for missing or duplicate files.",
+    "zh-CN": "浏览和预览思源资源，查询引用，检查缺失文件与重复副本。"
+  },
+  "readme": { "default": "README.md", "zh-CN": "README_zh_CN.md" },
+  "keywords": ["资源管理", "附件", "引用", "重复文件", "assets"]
 }
