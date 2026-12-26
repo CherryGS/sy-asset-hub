@@ -31,13 +31,20 @@ export function selection(rows: MigrationRow[], selected: ReadonlySet<string>) {
   return { files, size: files.reduce((sum, row) => sum + row.size, 0) }
 }
 
-export function propose(name: string): MigrationRow {
-  const path = 'assets/' + name
+export type MigrationScope = 'root' | 'recursive' | { path: string }
+
+export const pathKey = (name: string) => name.normalize().toUpperCase().replace(/[ .]+$/, '')
+
+export function safeName(name: string) {
+  return safeSegment(name) && !name.startsWith('.') && name === name.trim() && !/[?#%"<>*|]|\p{Cc}|\.$/u.test(name)
+    && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(name)
+}
+
+export function propose(path: string): MigrationRow {
+  const parts = path.split('/')
+  const name = parts.at(-1)!
   if (systemFileNotice({ path }) || name.startsWith('.') || /\.sya$/i.test(name)) return { path, reason: '内部文件或标注文件' }
-  if (!safeSegment(name) || !requestPath(path) || name !== name.trim() || /[%"<>*|]|\p{Cc}|\.$/u.test(name)
-    || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(name)) {
-    return { path, reason: '文件名不安全或编码有歧义' }
-  }
+  if (!requestPath(path) || !parts.every(safeName)) return { path, reason: '路径不安全或编码有歧义' }
   const match = /(?:^|-)(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-[a-z0-9]{7}(?:\.[^.]+)?$/.exec(name)
   if (!match) return { path, reason: '没有有效的思源 ID' }
   const [, year, month, day, hour, minute, second] = match.map(Number)
@@ -46,7 +53,7 @@ export function propose(name: string): MigrationRow {
   if (!year || !days[month] || !day || day > days[month] || hour > 23 || minute > 59 || second > 59) {
     return { path, reason: '思源 ID 日期或时间无效' }
   }
-  return { path, target: 'assets/' + match.slice(1, 4).join('/') + '/' + name }
+  return { path, target: 'assets/' + match.slice(1, 3).join('/') + '/' + name }
 }
 
 type Evidence = { count?: number; locations?: string; reason?: string }

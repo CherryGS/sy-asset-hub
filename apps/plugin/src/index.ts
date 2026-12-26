@@ -1,5 +1,6 @@
-import { getFrontend, openTab, Plugin, showMessage } from 'siyuan'
+import { getFrontend, openTab, Plugin, Setting, showMessage } from 'siyuan'
 import { listenForImports } from './nativeImport'
+import { migrationSetting } from './migrationSetting'
 import { mountTab } from './tab'
 import { UsageService } from './usage'
 import { editorMenus } from './editor'
@@ -40,6 +41,10 @@ export default class AssetHubPlugin extends Plugin {
         }).finally(() => arrivals.delete(request))
       })
     const usage = this.usage = new UsageService()
+    this.setting = migrationSetting(usage, async () => {
+      const tab = await open()
+      return !!tab && tabs.has(tab.panelElement)
+    }, () => this.usage === usage, Setting, showMessage)
     this.addTab({
       type: tabType,
       init() {
@@ -73,6 +78,7 @@ export default class AssetHubPlugin extends Plugin {
   }
 
   onunload() {
+    this.setting?.close()
     this.stopMenus?.()
     for (const request of this.arrivals) request.abort()
     this.stopImports?.()

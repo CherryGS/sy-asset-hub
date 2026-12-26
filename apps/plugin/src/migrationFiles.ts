@@ -3,8 +3,7 @@ import { safeSegment } from './assets'
 import { negativeStat } from './discovery'
 import { equal } from './duplicates'
 import { localReader, post } from './workspace'
-
-const key = (name: string) => name.normalize().toUpperCase().replace(/[ .]+$/, '')
+import { pathKey as key, safeName, propose, type MigrationRow, type MigrationScope } from './migrationRules'
 
 async function directory(path: string, signal: AbortSignal) {
   const entries = await post('/api/file/readDir', { path }, signal)
@@ -66,11 +65,47 @@ export function inspectFiles(signal: AbortSignal) {
     await inspect('/data/' + path + '.sya', 'absent')
     if (!await negativeStat(path, signal)) throw new Error('无法排除已有或未下载的目标文件')
   }
-  async function root() {
-    await inspect('/data/assets', 'folder')
-    return (await list('/data/assets')).entries
+  async function enumerate(scope: MigrationScope) {
+    const rows: MigrationRow[] = []
+    let placed = 0
+    function add(path: string) {
+      const row = propose(path)
+      if (row.target === path) placed++
+      else rows.push(row)
+    }
+    if (typeof scope === 'object') add(scope.path)
+    else {
+      const pending = ['assets']
+      for (const folder of pending) {
+        signal.throwIfAborted()
+        const dir = '/data/' + folder
+        try {
+          await inspect(dir, 'folder')
+          const { entries, index } = await list(dir)
+          for (const entry of entries) {
+            const path = folder + '/' + entry.name
+            if (entry.isDir === true && scope === 'root' && entry.isSymlink === false) continue
+            if (entry.isSymlink !== false || typeof entry.isDir !== 'boolean' || index.get(key(entry.name)) !== entry) {
+              rows.push({ path, reason: '链接、路径有歧义或类型未知，未检查内容' })
+            } else if (entry.isDir) {
+              if (safeName(entry.name)) pending.push(path)
+              else rows.push({ path, reason: '目录路径不安全，未检查内容' })
+            } else if (!safeSegment(entry.name)) rows.push({ path, reason: '无效文件名' })
+            else add(path)
+          }
+        } catch {
+          signal.throwIfAborted()
+          rows.push({ path: folder, reason: '无法确认或读取目录，未检查内容' })
+        }
+      }
+    }
+    return { rows, placed }
   }
-  return { inspect, root, asset, vacant }
+  async function empty(path: string) {
+    await inspect(path, 'folder')
+    return (await directory(path, signal)).entries.length === 0
+  }
+  return { inspect, enumerate, asset, vacant, empty }
 }
 
 export type Identity = { path: string; size: number; statUpdated: number; created: number }

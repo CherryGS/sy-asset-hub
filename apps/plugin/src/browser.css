@@ -295,7 +295,9 @@ footer .result-summary, .reapply { color: var(--primary); white-space: normal; t
 }
 .migration-list > label:has(:enabled) { cursor: pointer; }
 .migration-list > label:has(:enabled):hover { background: var(--secondary); }
-.migration-list input { flex: none; accent-color: var(--primary); }
+.migration-cleanup { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.migration-cleanup:has(:disabled) { color: var(--muted-foreground); }
+.migration-cleanup input, .migration-list input { flex: none; accent-color: var(--primary); }
 .migration-list input:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px; }
 .migration-list > * > div { flex: 1; white-space: pre-wrap; }
 .migration-list small { display: block; }

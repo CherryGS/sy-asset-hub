@@ -1,8 +1,8 @@
 import { safeSegment } from './assets'
 
-export function dailyFolder(date: Date) {
+export function monthlyFolder(date: Date) {
   const two = (n: number) => String(n).padStart(2, '0')
-  return 'assets/' + String(date.getFullYear()).padStart(4, '0') + '/' + two(date.getMonth() + 1) + '/' + two(date.getDate())
+  return 'assets/' + String(date.getFullYear()).padStart(4, '0') + '/' + two(date.getMonth() + 1)
 }
 
 type Outcome = {

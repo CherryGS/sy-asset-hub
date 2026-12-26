@@ -65,7 +65,7 @@ export async function importScope(notebook: string, root: string, path: string |
   for (const segment of folder.split('/')) {
     const list = await entries(directory, signal)
     // A successful return to an exact path seen before submission confirms reuse.
-    // Only use directories already needed here. Never crawl other days on import.
+    // Only use directories already needed here. Never crawl other months on import.
     const prefix = directory === '/data' ? '' : directory.slice('/data/'.length) + '/'
     let item
     for (const entry of list) {

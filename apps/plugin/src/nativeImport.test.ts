@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { IAssetUploadDecision, IAssetUploadResult, IEventBusMap, IProtyle } from 'siyuan'
 import { listenForImports } from './nativeImport'
-import { importNotice } from './dailyImport'
+import { importNotice } from './monthlyImport'
 
 type Detail = IEventBusMap['before-upload-assets']
 const notebook = '20261226000000-aaaaaaa'
 const root = '20261226000000-bbbbbbb'
-const folder = 'assets/2026/01/05'
-const daily = folder + '/x.png'
+const folder = 'assets/2026/01'
+const monthly = folder + '/x.png'
 const skipped = '本次未自动整理，已交由思源处理'
 const unknown = '未能确认资源存放位置'
 const x = new File(['x'], '<x>.png')
@@ -53,7 +53,7 @@ function setup(supported = true) {
     expect(complete).toBeTypeOf('function')
     return {
       decision, controller, complete,
-      async finish(path = daily, status: IAssetUploadResult['status'] = 'success') {
+      async finish(path = monthly, status: IAssetUploadResult['status'] = 'success') {
         complete({ requestId: 'test', status, input: detail.input, acceptedInput: detail.input,
           succFiles: [{ index: 0, name: 'x', path }] })
         await vi.advanceTimersByTimeAsync(0)
@@ -69,18 +69,18 @@ function setup(supported = true) {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-  vi.setSystemTime(new Date(2026, 0, 5, 23, 59, 59))
+  vi.setSystemTime(new Date(2026, 0, 31, 23, 59, 59))
 })
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
-it.each(['paste', 'drop', 'file-picker'] as const)('uses the initial local day once for %s', async source => {
+it.each(['paste', 'drop', 'file-picker'] as const)('uses the initial local month once for %s', async source => {
   const { start, form, upload, notify } = setup()
   const descriptors = Object.getOwnPropertyDescriptors(upload)
   const request = start({ source })
-  vi.setSystemTime(new Date(2026, 0, 6))
+  vi.setSystemTime(new Date(2026, 1, 1))
   const response = await request.decision
   expect(response).toEqual({ action: 'replace', input: fileInput })
   expect(response?.action === 'replace' && response.input.files[0]).toBe(x)
@@ -89,7 +89,7 @@ it.each(['paste', 'drop', 'file-picker'] as const)('uses the initial local day o
   expect(form()).toEqual({ custom: 'keep' })
   const next = start()
   await next.decision
-  expect(form()?.assetsDirPath).toBe('assets/2026/01/06')
+  expect(form()?.assetsDirPath).toBe('assets/2026/02')
   await next.finish('assets/old/x.png')
   await request.finish()
   expect(notify.mock.calls).toEqual([[unknown]])
@@ -279,7 +279,7 @@ it('publishes actual successes, including reuse and partial batches, only for ve
   await request.decision
   const reused = 'assets/old/x.png'
   request.complete({ requestId: 'test', status: 'partial', input, acceptedInput: input,
-    succFiles: [daily, reused, daily].map((path, index) => ({ index, path, name: x.name })),
+    succFiles: [monthly, reused, monthly].map((path, index) => ({ index, path, name: x.name })),
     failedFiles: [{ index: 3, name: x.name, error: 'failed' }] })
   await vi.advanceTimersByTimeAsync(0)
   for (const status of ['failed', 'canceled', 'success'] as const) {
@@ -288,7 +288,7 @@ it('publishes actual successes, including reuse and partial batches, only for ve
   }
   box.encrypted = true
   await start().finish()
-  expect(arrived.mock.calls).toEqual([[[daily, reused]], [[reused]]])
+  expect(arrived.mock.calls).toEqual([[[monthly, reused]], [[reused]]])
 })
 
 it('recognizes only exact pre-existing regular files on the checked route as reused', async () => {
@@ -312,8 +312,8 @@ it('uses compacted result indices and original positions, without relying on nam
   const result = {
     status: 'partial' as const, input: { files: [x, x, x, y, x] }, acceptedInput: { files: [x, x, y, x] },
     rejected: [{ index: 0 }], failedFiles: [{ index: 1 }],
-    succFiles: [{ index: 2, path: 'assets/old/x.png' }, { index: 0, path: daily }],
-    succMap: { [x.name]: daily },
+    succFiles: [{ index: 2, path: 'assets/old/x.png' }, { index: 0, path: monthly }],
+    succMap: { [x.name]: monthly },
   }
   const last = '第4项 &lt;x&gt;.png、第5项 &lt;x&gt;.png）'
   expect(importNotice(result, folder)).toBe(unknown + '（' + last)

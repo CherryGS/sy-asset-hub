@@ -129,6 +129,10 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     }
   }, [pane])
   const [popup, setPopup] = useState<Popup>()
+  const migrating = !!state.migration
+  useLayoutEffect(() => {
+    if (migrating) dismiss()
+  }, [migrating])
   const root = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const timer = useRef<number>(0)
@@ -412,8 +416,6 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
       <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state); reload() }}><RefreshCw /></button>
       <button className="query-toggle" title="检查引用、缺失和重复文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
         onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>检查</span></button>
-      <button title="迁移旧附件" aria-label="迁移旧附件" disabled={busy}
-        onClick={() => { dismiss(); void usage.previewMigration() }}><FolderInput /><span>迁移旧附件</span></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
     <div className="body" inert={!!state.migration}>
@@ -480,6 +482,10 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
     {popup && 'file' in popup && activeFile && !(popup.kind === 'preview' && activeFile.unavailable) &&
       <FilePopup key={popup.kind + ':' + activeFile.path + ':' + activeFile.unavailable} popup={{ ...popup, file: activeFile }} sizes={sizes} close={dismiss} details={details} leave={leave}
       open={activate} copy={copyLinks} selection={active.has(popup.file.path) ? selected : [activeFile]}
+      migrate={busy || activeFile.unavailable || sizes.merge(activeFile).local === false ? undefined : () => {
+        dismiss()
+        void usage.previewMigration({ path: activeFile.path })
+      }}
       query={busy ? undefined : () => start('current', activeFile)}
       enter={() => window.clearTimeout(timer.current)} />}
   </main>
@@ -587,9 +593,9 @@ function FolderMenu({ popup }: { popup: FolderOverlay }) {
   </div>
 }
 
-function FilePopup({ popup, sizes, close, details, enter, leave, query, copy, selection, open }: {
+function FilePopup({ popup, sizes, close, details, enter, leave, query, migrate, copy, selection, open }: {
   sizes: SizeQueue
-  popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void
+  popup: FileOverlay; close: () => void; details: (file: Asset) => void; query?: () => void; migrate?: () => void
   copy: (targets: Asset[], inlineImages: boolean) => void; selection: Asset[]
   open: (file: Asset) => void
   enter: () => void; leave: () => void
@@ -638,6 +644,7 @@ function FilePopup({ popup, sizes, close, details, enter, leave, query, copy, se
     {kind === 'menu' && <>
       <button disabled={selection.some(item => !!item.unavailable)} onClick={() => copy(selection, true)}>复制为资源引用<small>{selection.length > 1 ? selection.length + ' 项' : 'Ctrl+C'}</small></button>
       <button disabled={!query} onClick={query}>查询此文件的引用<Link2 /></button>
+      <button disabled={!migrate} onClick={migrate}>按月迁移此文件<FolderInput /></button>
       <CopyField label="文件名" value={file.name} caption="复制文件名" />
       <CopyField label="资源路径" value={file.path} caption="复制资源路径" />
       <button disabled={!!file.unavailable || selection.some(item => !!item.unavailable)} onClick={() => copy([file], false)}>复制 Markdown 链接</button>

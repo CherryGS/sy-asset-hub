@@ -1,5 +1,5 @@
 import type { EventBus, IEventBusMap, IProtyle } from 'siyuan'
-import { dailyFolder, importNotice } from './dailyImport'
+import { monthlyFolder, importNotice } from './monthlyImport'
 import { importScope } from './importScope'
 import { destination, directUpload } from './uploadOptions'
 
@@ -44,7 +44,7 @@ export function listenForImports(bus: EventBus, supported: () => boolean, notify
       })
       return
     }
-    const folder = dailyFolder(new Date())
+    const folder = monthlyFolder(new Date())
     const options = editor.options?.upload
     let isolated = true
     let directed = false

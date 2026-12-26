@@ -4,7 +4,7 @@ import type { Inbox, Reveal } from './editor'
 import { catalog, type Database, type FileInfo, type Hint } from './assets'
 import { beginRead, indexedDatabases, indexedLocations, inventory, readOrder } from './workspace'
 import { sizeQueue } from './sizes'
-import { dailyFolder } from './dailyImport'
+import { monthlyFolder } from './monthlyImport'
 
 type Listing = { files: FileInfo[]; partial: boolean; reading?: boolean } | 'loading' | 'failed'
 type Index<T> = { items: T[]; partial: boolean }
@@ -75,7 +75,7 @@ export function useWorkspace(inbox: Inbox, usage: UsageService) {
       arrive(incoming)
       if (target && !target.signal.aborted) setReveal(target)
     })
-    inventory(signal, files => update({ files, partial: true, reading: true }), dailyFolder(new Date())).then(data => {
+    inventory(signal, files => update({ files, partial: true, reading: true }), monthlyFolder(new Date())).then(data => {
       update(data)
     }).catch(() => {
       if (signal.aborted) return

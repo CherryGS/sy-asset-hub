@@ -6,7 +6,7 @@ import { UsageService } from './usage'
 const name = 'first draft.v2-20240229235959-abc1234.png'
 const other = '20240101000000-abcdefg'
 const path = 'assets/' + name
-const target = 'assets/2024/02/29/' + name
+const target = 'assets/2024/02/' + name
 const source = '/data/' + path
 const destination = '/data/' + target
 const ordinary = { id: 'book', name: 'Ordinary', closed: true, encrypted: false }
@@ -22,22 +22,27 @@ const ok = (data: unknown) => Response.json({ code: 0, data })
 const abort = () => new AbortController()
 
 // Simulate workspace API boundaries including non-atomic writes and lost
-// replies. A directory exists when it contains at least one file.
+// replies. Track empty folders separately from paths implied by files.
 function host() {
   const files = new Map([[source, 'ABC'], ['/data/assets/' + other, 'X'], ['/data/assets/2020/' + name, 'nested']])
+  const folders = new Set<string>()
   const links = new Set<string>()
   const mutations: string[] = []
+  const reads: string[] = []
+  const scans: string[][] = []
+  const unreadable = new Set<string>()
   const visits = { progress: 0, originals: 0 }
   const config = {
-    workspaceDir: 'Z:/workspace', updated: 1000, references: notes, applied: false, occupied: false,
+    sourcePath: path, workspaceDir: 'Z:/workspace', updated: 1000, references: notes, applied: false, occupied: false,
     missing: false, skipped: ['secret'], dryRunFlag: true, wrongCopy: false, wrongCell: false, lostReply: false,
     afterCopy: () => {}, afterApply: () => {}, afterMove: () => {}, onRead: () => {},
+    afterFolder: (_backup: string) => {}, afterRecord: (_phase: string) => {},
   }
   const stored = vi.fn()
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: stored })
   function item(encoded: string, newPath = '') {
     const oldPath = decodeURI(encoded)
-    const present = oldPath === (config.applied ? target : path) || (config.occupied && oldPath === target)
+    const present = oldPath === (config.applied ? target : config.sourcePath) || (config.occupied && oldPath === target)
     const references = present ? config.references.map(ref => ({
       ...ref, valueID: ref.valueID && config.applied && config.wrongCell ? 'changed' : ref.valueID,
       oldPath, relinkable: true, reference: ref.avID ? oldPath : encoded + '?page=1#loc',
@@ -48,12 +53,17 @@ function host() {
     const form = init.body instanceof FormData ? init.body : undefined
     const body = form ? {} : JSON.parse(String(init.body))
     const file = body.path
+    reads.push(route + ':' + (file ?? ''))
     switch (route.split('/').at(-1)) {
       case 'getWorkspaceInfo': return ok({ workspaceDir: config.workspaceDir, siyuanVer: '3.9.1' })
       case 'lsNotebooks': return ok({ notebooks: [ordinary, secret] })
       case 'readDir': {
+        if (unreadable.has(file)) throw new Error('unreadable')
         const prefix = file === '/' ? '/' : file + '/'
         const names = new Map<string, boolean>()
+        for (const key of folders) {
+          if (key.startsWith(prefix)) names.set(key.slice(prefix.length).split('/')[0], true)
+        }
         for (const key of files.keys()) {
           if (!key.startsWith(prefix)) continue
           const parts = key.slice(prefix.length).split('/')
@@ -71,6 +81,7 @@ function host() {
           : ok({ created: 1000, updated: config.updated, size: content.length })
       }
       case 'findAssetReferences':
+        scans.push(body.paths)
         return ok({ skippedNotebooks: config.skipped, items: config.missing ? [] : body.paths.map((p: string) => item(p)) })
       case 'getFile':
         config.onRead()
@@ -80,6 +91,7 @@ function host() {
         if (files.has(path)) throw new Error('overwritten')
         mutations.push(path)
         files.set(path, await (form!.get('file') as Blob).text())
+        config.afterRecord(JSON.parse(files.get(path)!).phase)
         return ok(null)
       }
       case 'workspaceCopyFiles': {
@@ -92,6 +104,19 @@ function host() {
         return ok(null)
       }
       case 'renameFile': {
+        if (folders.has(file)) {
+          if (folders.has(body.newPath) || files.has(body.newPath)) throw new Error('conflict')
+          mutations.push(body.newPath)
+          folders.delete(file)
+          folders.add(body.newPath)
+          for (const [key, value] of files) {
+            if (!key.startsWith(file + '/')) continue
+            files.set(body.newPath + key.slice(file.length), value)
+            files.delete(key)
+          }
+          config.afterFolder(body.newPath)
+          return ok(null)
+        }
         if (!files.has(file) || files.has(body.newPath)) throw new Error('conflict')
         mutations.push(body.newPath)
         files.set(body.newPath, files.get(file)!)
@@ -113,7 +138,7 @@ function host() {
       default: throw new Error(route)
     }
   })
-  return { files, links, mutations, config, stored, visits }
+  return { files, folders, links, mutations, config, stored, visits, reads, scans, unreadable }
 }
 
 async function batch(count: number) {
@@ -125,16 +150,209 @@ async function batch(count: number) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-describe('root-only migration', () => {
+describe('vacated folders', () => {
+  const manual = '/data/assets/manual folder'
+  const leaf = manual + '/old days'
+  const nested = leaf.slice(6) + '/' + name
+  async function setup() {
+    const state = host()
+    state.files.clear()
+    state.config.sourcePath = nested
+    state.files.set('/data/' + nested, 'nested')
+    state.folders.add(leaf).add(manual)
+    const review = await previewMigration(abort().signal, { path: nested })
+    const stop = abort()
+    const lifetime = abort()
+    const run = (cleanup = true) => executeMigration(review, defaults(review.rows), stop.signal, undefined, lifetime.signal, cleanup)
+    return { ...state, review, stop, lifetime, run, backup: review.backup + '/empty-folders/00000001' }
+  }
+
+  it('records distinct parents deepest first, never moving the root or unrelated empties', async () => {
+    const { files, folders, mutations } = await setup()
+    folders.add('/data/assets/empty')
+    files.set(leaf + '/' + other, 'second')
+    files.set('/data/assets/unselected/' + other + '.md', 'unselected')
+    files.set('/data/assets/failed/' + other + '.txt', 'failed')
+    const review = await previewMigration(abort().signal, 'recursive')
+    const chosen = new Set(review.rows.map(row => row.path).filter(path => !path.includes('unselected')))
+    files.delete('/data/assets/failed/' + other + '.txt')
+    const report = await executeMigration(review, chosen, abort().signal, undefined, abort().signal, true)
+    const moved = [leaf, manual].map((source, i) => ({
+      source, backup: review.backup + '/empty-folders/0000000' + (i + 1), status: 'moved',
+    }))
+    expect(report.cleanup).toEqual({ total: 2, folders: moved })
+    expect(folders).toEqual(new Set(['/data/assets/empty', ...moved.map(m => m.backup)]))
+    for (const folder of moved) {
+      const i = mutations.indexOf(folder.backup)
+      expect(JSON.parse(files.get(mutations[i - 1])!)).toMatchObject({
+        phase: 'before-folder', source: folder.source, backup: folder.backup,
+      })
+      expect(JSON.parse(files.get(mutations[i + 1])!)).toMatchObject({ phase: 'folder-result', folder })
+    }
+    expect(JSON.parse(files.get(mutations.at(-1)!)!).cleanup).toEqual(report.cleanup)
+  })
+
+  it('leaves folders in place without opt-in', async () => {
+    const { run, folders } = await setup()
+    expect((await run(false)).cleanup).toBeUndefined()
+    expect(folders).toEqual(new Set([leaf, manual]))
+  })
+
+  it.each(['hidden', 'link', 'empty child', 'late file'])('keeps nonempty ancestors with a %s', async problem => {
+    const { run, files, folders, links, config } = await setup()
+    if (problem === 'hidden') files.set(leaf + '/.hidden', '')
+    if (problem === 'link') {
+      folders.add(leaf + '/linked')
+      links.add(leaf + '/linked')
+    }
+    if (problem === 'empty child') folders.add(leaf + '/empty')
+    if (problem === 'late file') config.afterRecord = phase => {
+      if (phase === 'before-folder') files.set(leaf + '/late', 'new')
+    }
+    expect((await run()).cleanup?.folders.map(f => f.status)).toEqual(['kept', 'kept'])
+    expect(folders.has(leaf)).toBe(true)
+  })
+
+  it.each(['occupied', 'link', 'alias', 'unreadable', 'manifest'])('blocks a late %s before rename', async problem => {
+    const { run, backup, files, folders, links, unreadable, config, review } = await setup()
+    config.afterRecord = phase => {
+      if (phase !== 'before-folder') return
+      if (problem === 'occupied') files.set(backup, 'original')
+      if (problem === 'link') links.add(manual)
+      if (problem === 'alias') folders.add(leaf.toUpperCase().replace('/DATA/ASSETS/', '/data/assets/'))
+      if (problem === 'unreadable') unreadable.add(leaf)
+      if (problem === 'manifest') files.delete(review.backup + '/manifest.json')
+    }
+    const report = await run()
+    expect(report.rows[0].status).toBe('done')
+    expect(report.cleanup?.warning).toBeTruthy()
+    expect(folders.has(leaf)).toBe(true)
+    expect(folders.has(backup)).toBe(false)
+  })
+
+  it.each(['restore', 'conflict', 'lost reply', 'unload', 'stop'])('checks a submitted rename on %s', async problem => {
+    const { run, backup, files, folders, config, mutations, stop, lifetime } = await setup()
+    config.afterFolder = path => {
+      if (path !== backup) return
+      if (problem !== 'stop') files.set(backup + '/new', 'arrival')
+      if (problem === 'lost reply') throw new Error('lost')
+      if (problem === 'conflict') folders.add(leaf)
+      if (problem === 'unload') lifetime.abort()
+      if (problem === 'stop' || problem === 'restore') stop.abort()
+    }
+    const report = await run()
+    expect(report.rows[0].status).toBe('done')
+    const status = problem === 'stop' ? 'moved' : problem === 'restore' ? 'restored' : 'unknown'
+    expect(report.cleanup?.folders).toEqual([{ status, source: leaf, backup }])
+    if (problem !== 'stop') expect(report.cleanup?.warning).toBeTruthy()
+    if (problem === 'restore') expect(files.get(leaf + '/new')).toBe('arrival')
+    if (problem === 'conflict' || problem === 'lost reply') {
+      expect(files.get(backup + '/new')).toBe('arrival')
+      expect(mutations).not.toContain(leaf)
+    }
+    if (problem === 'unload') expect(mutations.at(-1)).toBe(backup)
+    expect(folders.has(manual)).toBe(true)
+  })
+})
+
+describe('monthly migration', () => {
   it('uses calendar fields, preserves full names, and rejects unsafe or invalid names', () => {
-    expect(propose(name)).toEqual({ path, target })
-    expect(propose(other).target).toBe('assets/2024/01/01/' + other)
+    expect(propose(path)).toEqual({ path, target })
+    expect(propose('assets/' + other).target).toBe('assets/2024/01/' + other)
     for (const value of ['19000229000000', '20230229000000', '20240431000000', '20240101240000',
       '20240101006000', '20240101000060', '00000000000000']) {
-      expect(propose(value + '-abc1234').reason).toBeTruthy()
+      expect(propose('assets/' + value + '-abc1234').reason).toBeTruthy()
     }
-    for (const value of ['folder/' + name, 'x%20' + name, '?' + name, '.' + name, other + '.sya',
-      'CON.' + name, name + '.', name + '.zip', 'ocr-texts.json']) expect(propose(value).reason).toBeTruthy()
+    for (const value of ['../' + name, 'x%20' + name, '?' + name, '.' + name, other + '.sya',
+      'CON.' + name, name + '.', name + '.zip', 'ocr-texts.json']) expect(propose('assets/' + value).reason).toBeTruthy()
+  })
+
+  it('does not stat or check references for exact destinations or invalid names', async () => {
+    const { files, reads, scans, mutations } = host()
+    files.clear()
+    files.set(destination, 'file')
+    files.set('/data/assets/notes.txt', 'invalid')
+    expect(await previewMigration(abort().signal, 'recursive')).toMatchObject({
+      placed: 1, rows: [{ path: 'assets/notes.txt', reason: '没有有效的思源 ID' }],
+    })
+    expect(await previewMigration(abort().signal, { path: target })).toMatchObject({ placed: 1, rows: [] })
+    expect(reads.filter(value => /statAsset|lsNotebooks/.test(value))).toEqual([])
+    expect(scans).toEqual([])
+    expect(mutations).toEqual([])
+  })
+
+  it('checks only the clicked nested path and restores its literal basename in staging and backup', async () => {
+    const { config, reads, scans, mutations, files } = host()
+    const nested = 'assets/manual folder/old days/' + name
+    config.sourcePath = nested
+    files.set('/data/' + nested, 'nested content')
+    const review = await previewMigration(abort().signal, { path: nested })
+    expect(review.rows).toMatchObject([{ path: nested, count: 4, target }])
+    expect(scans).toEqual([[encodeURI(nested), encodeURI(target)]])
+    expect(reads).not.toContain('/api/file/readDir:/data/assets/2020')
+    expect(mutations).toEqual([])
+    const report = await executeMigration(review, defaults(review.rows), abort().signal)
+    expect(report.rows).toMatchObject([{ path: nested, status: 'done' }])
+    const backup = review.backup + '/originals/' + name
+    expect(JSON.parse(files.get(mutations[0])!).mappings[0]).toMatchObject({
+      source: '/data/' + nested, stage: review.backup + '/stage/' + name, backup, target: destination,
+    })
+    expect(files.get(backup)).toBe('nested content')
+    expect(files.get(destination)).toBe('nested content')
+    expect(files.get(source)).toBe('ABC')
+    expect(files.has('/data/' + nested)).toBe(false)
+  })
+
+  it('recurses only through ordinary folders and reports skipped subtrees and read failures', async () => {
+    const { files, links, reads, unreadable } = host()
+    const old = 'assets/2024/01/01/' + other
+    files.set('/data/' + old, 'old')
+    files.delete('/data/assets/' + other)
+    const unsafe = ['CON', 'linked', 'x%20y', 'CASE', 'case', '.hidden']
+    for (const folder of [...unsafe, 'blocked']) files.set('/data/assets/' + folder + '/' + other, 'skip')
+    links.add('/data/assets/linked')
+    unreadable.add('/data/assets/blocked')
+    const review = await previewMigration(abort().signal, 'recursive')
+    expect(review.rows.find(row => row.path === old)?.count).toBe(0)
+    for (const folder of [...unsafe, 'blocked']) {
+      expect(review.rows.find(row => row.path === 'assets/' + folder)?.reason).toBeTruthy()
+    }
+    await previewMigration(abort().signal, { path: 'assets/linked/' + other })
+    for (const folder of unsafe) expect(reads).not.toContain('/api/file/readDir:/data/assets/' + folder)
+  })
+
+  it.each([['x', 'x'], ['ABC', 'abc'], ['é', 'e\u0301']])('blocks both proposed aliases %s / %s', async (a, b) => {
+    const { files, scans } = host()
+    files.clear()
+    files.set('/data/assets/A/' + a + name, 'A')
+    files.set('/data/assets/B/' + b + name, 'B')
+    const review = await previewMigration(abort().signal, 'recursive')
+    expect(review.rows.map(row => row.reason)).toEqual(['多个文件指向同一目标', '多个文件指向同一目标'])
+    expect(scans).toEqual([])
+  })
+
+  it('stops before a scan or manifest write if a nested ancestor becomes a link', async () => {
+    const { links, mutations, scans } = host()
+    const nested = 'assets/2020/' + name
+    const review = await previewMigration(abort().signal, { path: nested })
+    links.add('/data/assets/2020')
+    const report = await executeMigration(review, new Set([nested]), abort().signal)
+    expect(report.rows[0].status).toBe('failed')
+    expect(scans).toHaveLength(1)
+    expect(mutations).toEqual([])
+  })
+
+  it('refuses altered scope, target, collisions or selection before writing', async () => {
+    const { mutations } = host()
+    const review = await previewMigration(abort().signal)
+    const row = review.rows[0]
+    for (const altered of [
+      { ...review, scope: { path: 'assets/' + other } },
+      { ...review, rows: [{ ...row, target: path }] },
+      { ...review, scope: 'recursive' as const, rows: [row, { ...row, path: 'assets/manual/' + name }] },
+    ]) expect((await executeMigration(altered, selected, abort().signal)).issue).toBeTruthy()
+    expect((await executeMigration(review, new Set([path, 'unknown']), abort().signal)).issue).toBeTruthy()
+    expect(mutations).toEqual([])
   })
 
   it('previews without mutation, excludes encrypted notebooks and keeps zero references opt-in', async () => {

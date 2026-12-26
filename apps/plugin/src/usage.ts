@@ -5,6 +5,7 @@ import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
 import { checkDuplicates } from './duplicateCheck'
 import type { DuplicateReport } from './duplicates'
+import type { MigrationScope } from './migrationRules'
 import { executeMigration, previewMigration, type Review, type Report } from './migration'
 
 export type UsageScope = 'current' | 'selected' | 'all' | 'quick' | 'full' | 'combined' | 'duplicates'
@@ -352,18 +353,18 @@ export class UsageService {
     if (changed) this.persist()
   }
 
-  async previewMigration() {
+  async previewMigration(scope: MigrationScope = 'root') {
     if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
     const task = this.migrating = new AbortController()
     const started = Date.now()
     const progress = (message: string) => {
       if (!task.signal.aborted) this.update({ migration: { phase: 'preview', message, started } })
     }
-    progress('读取根目录…')
+    progress(typeof scope === 'object' ? '核对文件…' : scope === 'root' ? '读取根目录…' : '读取根目录和子文件夹…')
     try {
       await this.restored
       task.signal.throwIfAborted()
-      const review = await previewMigration(task.signal, progress)
+      const review = await previewMigration(task.signal, scope, progress)
       if (!task.signal.aborted) this.update({ migration: { phase: 'review', review } })
     } catch (error) {
       if (!task.signal.aborted) this.update({ migration: {
@@ -372,7 +373,7 @@ export class UsageService {
     }
   }
 
-  async migrate(review: Review, selected: ReadonlySet<string>) {
+  async migrate(review: Review, selected: ReadonlySet<string>, cleanup = false) {
     const current = this.snapshot.migration
     if (current?.phase !== 'review' || current.review !== review || !this.migrating || this.lifetime.signal.aborted) return
     const { signal } = this.migrating
@@ -381,7 +382,7 @@ export class UsageService {
       if (!signal.aborted) this.update({ migration: { phase: 'running', message, started, review, stopping: false } })
     }
     progress('准备迁移…')
-    const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal)
+    const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal, cleanup)
     if (this.lifetime.signal.aborted) return
     if (report.touched.size) this.invalidate(report.touched)
     this.update({ migration: { phase: 'report', review, report } })

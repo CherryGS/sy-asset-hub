@@ -1,12 +1,14 @@
 import type { AssetReferencesData } from 'siyuan'
 import { bounded } from './discovery'
-import { evidence, propose, selection, type Eligible, type MigrationRow } from './migrationRules'
+import { evidence, pathKey, propose, selection, type MigrationScope, type Eligible, type MigrationRow } from './migrationRules'
 import { guard, inspectFiles, record, unchanged, verify, workspace, type Identity } from './migrationFiles'
 import { requestPath } from './usageEvidence'
 import { post, readNotebooks } from './workspace'
 
 type Progress = (message: string) => void
 export type Review = {
+  scope: MigrationScope
+  placed: number
   workspace: string
   backup: string
   rows: MigrationRow[]
@@ -14,13 +16,28 @@ export type Review = {
   coverage: string
 }
 type Outcome = { path: string; status: 'done' | 'failed' | 'stopped'; reason: string }
-export type Report = { rows: Outcome[]; touched: Set<string>; historyPath?: string; issue?: string }
+type Folder = { source: string; backup: string; status: 'moved' | 'kept' | 'restored' | 'unknown' }
+type Cleanup = { total: number; folders: Folder[]; warning?: string }
+export type Report = { rows: Outcome[]; touched: Set<string>; historyPath?: string; issue?: string; cleanup?: Cleanup }
 type Books = Awaited<ReturnType<typeof readNotebooks>>
 const explain = (error: unknown) => error instanceof Error && error.message || '思源未能完成操作'
-const scope = (books: Books) => JSON.stringify([...books.values()].map(book => [book.id, book.encrypted]).sort())
+const bookScope = (books: Books) => JSON.stringify([...books.values()].map(book => [book.id, book.encrypted]).sort())
 const runRoot = '/asset-hub-backups/'
 const original = (row: Eligible) => '/data/' + row.path
 const destination = (row: Eligible) => '/data/' + row.target
+const parent = (path: string) => path.slice(0, path.lastIndexOf('/'))
+
+function vacated(rows: Outcome[]) {
+  const folders = new Set<string>()
+  for (const row of rows) {
+    if (row.status !== 'done') continue
+    for (let path = parent('/data/' + row.path); path.startsWith('/data/assets/'); path = parent(path)) {
+      if (folders.has(path)) break
+      folders.add(path)
+    }
+  }
+  return [...folders].sort((a, b) => b.split('/').length - a.split('/').length)
+}
 
 // SiYuan lists and stats every sibling for each path check. Balance the
 // number of folders and entries per folder, keeping small runs flat.
@@ -36,15 +53,28 @@ async function lookup(rows: { path: string; target: string }[], books: Books, si
   return evidence(paths, data, books)
 }
 
-export async function previewMigration(signal: AbortSignal, progress?: Progress): Promise<Review> {
+function collisions(rows: MigrationRow[]) {
+  const seen = new Set<string>()
+  const conflicts = new Set<string>()
+  for (const { target } of rows) {
+    if (!target) continue
+    const key = pathKey(target)
+    if (seen.has(key)) conflicts.add(key)
+    seen.add(key)
+  }
+  return conflicts
+}
+
+export async function previewMigration(signal: AbortSignal, scope: MigrationScope = 'root', progress?: Progress): Promise<Review> {
   const dir = await workspace(signal)
   const backup = runRoot + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
   const files = inspectFiles(signal)
-  const root = await files.root()
-  const rows = root.filter(entry => entry.isDir !== true || entry.isSymlink !== false).map(entry => propose(entry.name))
-  const books = await readNotebooks(signal).catch(() => undefined)
-  const excluded = [...books?.values() ?? []].filter(book => book.encrypted).map(book => book.name || book.id)
-  const candidates = rows.filter((row): row is MigrationRow & { target: string } => !!row.target)
+  const { rows, placed } = await files.enumerate(scope)
+  const conflicts = collisions(rows)
+  for (const row of rows) {
+    if (row.target && conflicts.has(pathKey(row.target))) row.reason = '多个文件指向同一目标'
+  }
+  const candidates = rows.filter((row): row is MigrationRow & { target: string } => !!row.target && !row.reason)
   let processed = 0
   await bounded(candidates, signal, async row => {
     try {
@@ -54,6 +84,8 @@ export async function previewMigration(signal: AbortSignal, progress?: Progress)
     if (++processed % 16 === 0 || processed === candidates.length) progress?.('核对本地文件 ' + processed + ' / ' + candidates.length)
   })
   const ready = candidates.filter(row => !row.reason)
+  const books = ready.length ? await readNotebooks(signal).catch(() => undefined) : undefined
+  const excluded = [...books?.values() ?? []].filter(book => book.encrypted).map(book => book.name || book.id)
   if (ready.length) {
     progress?.('检查原路径和目标路径的引用…')
     try {
@@ -70,7 +102,11 @@ export async function previewMigration(signal: AbortSignal, progress?: Progress)
     }
   }
   await guard(dir, signal)
-  return { workspace: dir, backup, rows, excluded, coverage: books ? scope(books) : '' }
+  // Keep the reviewed paths and counts fixed while confirmation is pending and during async writes.
+  rows.forEach(Object.freeze)
+  Object.freeze(rows)
+  return Object.freeze({ scope: typeof scope === 'object' ? Object.freeze({ ...scope }) : scope,
+    placed, workspace: dir, backup, rows, excluded, coverage: books ? bookScope(books) : '' })
 }
 
 async function relink(rows: Eligible[], dryRun: boolean, books: Books, signal: AbortSignal,
@@ -91,20 +127,21 @@ async function relink(rows: Eligible[], dryRun: boolean, books: Books, signal: A
 }
 
 export async function executeMigration(review: Review, selected: ReadonlySet<string>, signal: AbortSignal,
-  progress?: Progress, lifetime = signal): Promise<Report> {
+  progress?: Progress, lifetime = signal, cleanup = false): Promise<Report> {
   const { files } = selection(review.rows, selected)
   const { workspace: dir, backup } = review
   const manifest = backup + '/manifest.json'
   const report: Report = { rows: [], touched: new Set() }
   if (!files.length) return report
+  const folderLimit = cleanup ? files.reduce((sum, row) => sum + row.path.split('/').length - 2, 0) : 0
   const results = new Map(files.map(row => [row.path, {
     path: row.path, status: 'stopped', reason: '尚未执行',
   } as Outcome]))
   report.rows = [...results.values()]
   const copies = new Map<string, Identity>()
-  const stage = (row: Eligible) => backup + '/stage/' + row.path.slice(7)
+  const stage = (row: Eligible) => backup + '/stage/' + row.path.split('/').at(-1)!
   // Assign paths before any filtering so skipped rows never shift the manifest.
-  const originals = new Map(files.map((row, i) => [row.path, backup + '/originals/' + page(i, files.length) + row.path.slice(7)]))
+  const originals = new Map(files.map((row, i) => [row.path, backup + '/originals/' + page(i, files.length) + row.path.split('/').at(-1)!]))
   const saved = (row: Eligible) => originals.get(row.path)!
   const mappings = files.map(row => ({
     source: original(row), target: destination(row), stage: stage(row), backup: saved(row),
@@ -118,8 +155,8 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   async function checkpoint(phase: string, details: object, stop = signal) {
     const before = inspectFiles(stop)
     await requireManifest(before)
-    // Four run-wide records plus two per original, including the final report.
-    const folder = backup + '/progress/' + page(step, 4 + 2 * files.length)
+    // Four run-wide records and at most two per original and candidate folder.
+    const folder = backup + '/progress/' + page(step, 4 + 2 * (files.length + folderLimit))
     return record(dir, folder + String(++step).padStart(8, '0') + '.json',
       { phase, time: Date.now(), historyPath: report.historyPath, ...details }, stop, before)
   }
@@ -131,7 +168,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   }
   async function notebooks() {
     const books = await readNotebooks(signal)
-    if (scope(books) !== review.coverage) throw new Error('笔记本范围已变化，请重新预览')
+    if (bookScope(books) !== review.coverage) throw new Error('笔记本范围已变化，请重新预览')
     return books
   }
   async function recheck(rows: Eligible[], applied: boolean) {
@@ -188,14 +225,103 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
 
   // Use an independent signal only for mutations already being submitted.
   const submitted = new AbortController().signal
+  async function moveFolder(folder: Folder) {
+    const { source, backup } = folder
+    const before = inspectFiles(signal)
+    await requireManifest(before)
+    await before.inspect(backup, 'absent')
+    await guard(dir, signal)
+    if (!await before.empty(source)) {
+      folder.status = 'kept'
+      return
+    }
+    signal.throwIfAborted()
+    lifetime.throwIfAborted()
+    // A lost reply can still leave a directory (and a concurrent writer's
+    // files) in backup. Finish checking it even after a user stop.
+    const acknowledged = await post('/api/file/renameFile', { path: source, newPath: backup }, submitted)
+      .then(() => true, () => false)
+    await guard(dir, lifetime)
+    const after = inspectFiles(lifetime)
+    await after.inspect(parent(source), 'folder')
+    await after.inspect(source, 'absent')
+    const empty = await after.empty(backup)
+    // Without an acknowledgement, a populated destination could belong to
+    // another writer. Never move it back on the strength of its path alone.
+    if (!acknowledged) throw new Error('未收到目录移动确认')
+    if (!empty) {
+      const restore = inspectFiles(lifetime)
+      await requireManifest(restore)
+      await restore.inspect(backup, 'folder')
+      await restore.inspect(parent(source), 'folder')
+      await restore.inspect(source, 'absent')
+      await guard(dir, lifetime)
+      lifetime.throwIfAborted()
+      const restored = await post('/api/file/renameFile', { path: backup, newPath: source }, submitted)
+        .then(() => true, () => false)
+      await guard(dir, lifetime)
+      const fresh = inspectFiles(lifetime)
+      await fresh.inspect(backup, 'absent')
+      if (await fresh.empty(source) || !restored) throw new Error('无法确认目录恢复结果')
+      folder.status = 'restored'
+      throw new Error('移动时发现新增内容，目录已恢复到原处')
+    }
+    folder.status = 'moved'
+  }
+  async function cleanFolders() {
+    const paths = vacated(report.rows)
+    const result: Cleanup = { total: paths.length, folders: [] }
+    report.cleanup = result
+    for (const [index, source] of paths.entries()) {
+      if (signal.aborted || lifetime.aborted) break
+      progress?.('清理空目录 ' + (index + 1) + ' / ' + paths.length)
+      const folder: Folder = { source, backup: backup + '/empty-folders/' + String(index + 1).padStart(8, '0'), status: 'unknown' }
+      result.folders.push(folder)
+      try {
+        if (!await inspectFiles(signal).empty(source)) {
+          folder.status = 'kept'
+          continue
+        }
+        await checkpoint('before-folder', { source, backup: folder.backup })
+        await moveFolder(folder)
+      } catch (error) {
+        result.warning = signal.aborted && folder.status === 'unknown' ? '目录移动结果待核实' : explain(error)
+      }
+      if (!lifetime.aborted) {
+        try {
+          await checkpoint('folder-result', { folder, warning: result.warning }, lifetime)
+        } catch {
+          result.warning = [result.warning, '未能确认目录处理记录'].filter(Boolean).join(' · ')
+        }
+      }
+      if (result.warning) break
+    }
+    signal.throwIfAborted()
+  }
   try {
     progress?.('复核工作空间、文件和引用…')
+    const conflicts = collisions(review.rows)
+    const scope = review.scope
     if (!/^\/asset-hub-backups\/[0-9a-f]{32}$/.test(backup) || files.length !== selected.size
-      || files.some(row => propose(row.path.slice(7)).target !== row.target || !row.path.startsWith('assets/'))) {
+      || results.size !== selected.size || files.some(({ path, target }) => {
+        const inScope = scope === 'recursive' || (scope === 'root' ? path.split('/').length === 2 : scope.path === path)
+        return !inScope || propose(path).target !== target || path === target || conflicts.has(pathKey(target))
+      })) {
       throw new Error('预览数据无效')
     }
     await guard(dir, signal)
-    let rows = await recheck(files, false)
+    // Check ancestors again before the first reference lookup and manifest write.
+    // The copy loop repeats these checks because other files can change mid-run.
+    const before = inspectFiles(signal)
+    await bounded(files, signal, async row => {
+      try {
+        unchanged(row, await before.asset(row.path))
+        await before.vacant(row.target)
+      } catch (error) { fail(row, explain(error)) }
+    })
+    let rows = files.filter(pending)
+    if (!rows.length) return report
+    rows = await recheck(rows, false)
     if (!rows.length) return report
     await inspectFiles(signal).inspect(backup, 'absent')
     recorded = await record(dir, manifest, { workspace: dir, time: Date.now(), mappings }, signal)
@@ -271,6 +397,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
       }
       await checkpoint('backup-result', { result })
     }
+    if (folderLimit) await cleanFolders()
   } catch (error) {
     report.issue = signal.aborted ? '已停止，已提交的操作不会撤销' : explain(error)
     if (!signal.aborted) for (const row of files.filter(pending)) fail(row, results.get(row.path)!.reason + ' · ' + report.issue)
@@ -278,7 +405,7 @@ export async function executeMigration(review: Review, selected: ReadonlySet<str
   if (recorded != null && !lifetime.aborted) {
     try {
       progress?.('保存迁移结果…')
-      await checkpoint('end', { rows: report.rows, issue: report.issue }, lifetime)
+      await checkpoint('end', { rows: report.rows, issue: report.issue, cleanup: report.cleanup }, lifetime)
     } catch {
       report.issue = [report.issue, '未能确认最终记录，请检查恢复清单和文件'].filter(Boolean).join(' · ')
     }
