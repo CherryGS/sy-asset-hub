@@ -7,6 +7,7 @@
   "backends": ["all"],
   "frontends": ["desktop", "desktop-window", "browser-desktop"],
   "disabledInPublish": true,
+  "icon": "icon.png",
   "displayName": { "default": "Asset Hub", "zh-CN": "资源中心" },
   "description": {
     "default": "Browse SiYuan assets, inspect references and check for missing or duplicate files.",

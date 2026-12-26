@@ -28,15 +28,17 @@ function fixture(t) {
   writeFileSync(join(plugin, "package.json"), manifest);
   writeFileSync(join(dist, "plugin.json"), manifest);
   writeFileSync(join(dist, "index.js"), "new bundle");
+  writeFileSync(join(dist, "icon.png"), readFileSync(new URL("../apps/plugin/public/icon.png", import.meta.url)));
   writeFileSync(join(dist, "package.zip"), "do not copy");
   for (const name of ["README.md", "README_zh_CN.md", "LICENSE"]) writeFileSync(join(repository, name), name);
   return { deploy: () => deployPlugin({ repository, workspace }), workspace, target, dist, manifest };
 }
 
-test("install and update only the plugin runtime, readmes and project license", (t) => {
+test("install and update only the plugin runtime, icon, readmes and project license", (t) => {
   const { deploy, target, dist, manifest } = fixture(t);
   assert.equal(deploy(), target);
-  assert.deepEqual(readdirSync(target).sort(), ["LICENSE", "README.md", "README_zh_CN.md", "index.js", "plugin.json"]);
+  assert.deepEqual(readdirSync(target).sort(), ["LICENSE", "README.md", "README_zh_CN.md", "icon.png", "index.js", "plugin.json"]);
+  assert.deepEqual(readFileSync(join(target, "icon.png")), readFileSync(join(dist, "icon.png")));
   assert.deepEqual(readFileSync(join(target, "plugin.json")), manifest);
   writeFileSync(join(target, "settings.json"), "private");
   writeFileSync(join(dist, "index.js"), "next build");

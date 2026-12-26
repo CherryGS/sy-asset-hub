@@ -6,7 +6,7 @@ import { unzipSync, zipSync } from "fflate";
 
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const docs = ["README.md", "README_zh_CN.md"];
-const outputs = ["index.js", "plugin.json"];
+const outputs = ["index.js", "plugin.json", "icon.png"];
 
 export function validateMarketplaceManifest(manifest, pkg, tag) {
   assert.match(manifest.name, /^[a-z0-9-]+$/);
@@ -48,6 +48,10 @@ export function readPluginBuild({ repository, distribution, expectedManifest, ex
   const manifest = JSON.parse(entries["plugin.json"].toString("utf8"));
   assert.deepEqual(manifest, expectedManifest, "Rebuild after changing plugin.json");
   validateMarketplaceManifest(manifest, expectedPackage, tag);
+  assert.equal(manifest.icon, "icon.png", "Expected the packaged plugin icon");
+  const icon = entries[manifest.icon];
+  assert.ok(icon.length >= 24 && icon.length <= 64 * 1024 && icon.toString("hex", 0, 8) === "89504e470d0a1a0a"
+    && icon.readUInt32BE(16) === 160 && icon.readUInt32BE(20) === 160, "Expected a 160 × 160 PNG icon up to 64 KiB");
   for (const name of [...docs, "LICENSE"]) entries[name] = readAsset(repository, name);
   return entries;
 }

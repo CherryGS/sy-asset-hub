@@ -6,6 +6,8 @@ import test from "node:test";
 import { unzipSync } from "fflate";
 import { packagePlugin } from "./lib/marketplace.mjs";
 
+const icon = readFileSync(new URL("../apps/plugin/public/icon.png", import.meta.url));
+
 function fixture(t) {
   const base = resolve(tmpdir());
   const root = mkdtempSync(join(base, "asset-hub-zip-"));
@@ -19,6 +21,7 @@ function fixture(t) {
   const pkg = JSON.parse(readFileSync(new URL("../apps/plugin/package.json", import.meta.url)));
   mkdirSync(distribution);
   writeFileSync(join(distribution, "index.js"), "module.exports = Plugin");
+  writeFileSync(join(distribution, "icon.png"), icon);
   writeFileSync(join(distribution, "plugin.json"), JSON.stringify(manifest));
   writeFileSync(join(root, "README.md"), "Asset Hub");
   writeFileSync(join(root, "README_zh_CN.md"), "资源中心");
@@ -37,12 +40,26 @@ test("the package is deterministic and has only the runtime, docs and notices at
   assert.equal(first.sha256, second.sha256);
   const files = unzipSync(readFileSync(first.path));
   assert.deepEqual(Object.keys(files).sort(), [
-    "LICENSE", "README.md", "README_zh_CN.md", "index.js", "plugin.json", "third-party-runtime.txt",
+    "LICENSE", "README.md", "README_zh_CN.md", "icon.png", "index.js", "plugin.json", "third-party-runtime.txt",
   ]);
   assert.deepEqual(JSON.parse(Buffer.from(files["plugin.json"])), manifest);
+  assert.deepEqual(Buffer.from(files[manifest.icon]), icon);
   assert.equal(Buffer.from(files["README_zh_CN.md"]).toString(), "资源中心");
   assert.equal(Buffer.from(files.LICENSE).toString(), "MIT License\nCopyright Example");
   assert.equal(Buffer.from(files["third-party-runtime.txt"]).toString(), "Library notices");
+});
+
+test("reject missing, oversized or incorrectly sized icons", (t) => {
+  const { distribution, build } = fixture(t);
+  const path = join(distribution, "icon.png");
+  rmSync(path);
+  assert.throws(() => build(), /icon.png/);
+  writeFileSync(path, Buffer.concat([icon, Buffer.alloc(64 * 1024)]));
+  assert.throws(() => build(), /PNG icon/);
+  const wrongSize = Buffer.from(icon);
+  wrongSize.writeUInt32BE(32, 16);
+  writeFileSync(path, wrongSize);
+  assert.throws(() => build(), /PNG icon/);
 });
 
 test("a missing project license prevents distribution without replacing the previous archive", (t) => {
