@@ -1,10 +1,11 @@
 import { bounded, discovery, negativeStat } from './discovery'
 import type { BlockLocation, FileInfo, FileStatus } from './assets'
-import { inventory, readOrder } from './workspace'
+import { inventory, readOrder, readNotebooks } from './workspace'
 import { interpretBatch, requestPath } from './usageEvidence'
 import { restoreObservations } from './usageCache'
 import { checkDuplicates } from './duplicateCheck'
 import type { DuplicateReport } from './duplicates'
+import { executeMigration, previewMigration, type Review, type Report } from './migration'
 
 export type UsageScope = 'current' | 'selected' | 'all' | 'quick' | 'full' | 'combined' | 'duplicates'
 export type Finding = { status: FileStatus; time: number }
@@ -28,6 +29,8 @@ export type Observation = {
 }
 
 export type UsageSnapshot = {
+  migration?: Migration
+  revision?: number
   status: 'idle' | 'running' | 'canceling' | 'canceled' | 'done'
   availability?: Availability
   discoveredDocs?: ReadonlyMap<string, BlockLocation>
@@ -45,6 +48,13 @@ export type UsageSnapshot = {
   notebooks: ReadonlyMap<string, Notebook>
 }
 
+export type Migration =
+  | { phase: 'preview'; message: string }
+  | { phase: 'error'; message: string }
+  | { phase: 'review'; review: Review }
+  | { phase: 'running'; review: Review; message: string; stopping: boolean }
+  | { phase: 'report'; review: Review; report: Report }
+
 async function post(route: string, signal: AbortSignal, body: object = {}) {
   signal.throwIfAborted()
   const response = await fetch(route, {
@@ -54,18 +64,7 @@ async function post(route: string, signal: AbortSignal, body: object = {}) {
   return response.json()
 }
 
-export async function readNotebooks(signal: AbortSignal) {
-  const result = await post('/api/notebook/lsNotebooks', signal)
-  if (result.code !== 0 || !Array.isArray(result.data?.notebooks)) throw new Error()
-  const books = new Map<string, Notebook>()
-  for (const book of result.data.notebooks) {
-    const { id, name, closed, encrypted } = book
-    if (!id || typeof id !== 'string' || typeof name !== 'string' || books.has(id)
-      || typeof closed !== 'boolean' || typeof encrypted !== 'boolean') throw new Error()
-    books.set(id, { id, name, closed, encrypted })
-  }
-  return books
-}
+export { readNotebooks }
 
 export class UsageService {
   private snapshot: UsageSnapshot = {
@@ -75,6 +74,8 @@ export class UsageService {
   private listeners = new Set<() => void>()
   private lifetime = new AbortController()
   private active?: AbortController
+  private migrating?: AbortController
+  private restored: Promise<void>
   private key?: string
   private seen = new Map<string, number>()
   private checked = new Map<string, number>()
@@ -82,7 +83,7 @@ export class UsageService {
   private saved = new Map<string, Observation>()
 
   constructor() {
-    void this.restore()
+    this.restored = this.restore()
   }
 
   getSnapshot = () => this.snapshot
@@ -170,7 +171,7 @@ export class UsageService {
   }
 
   async start(scope: UsageScope, paths: readonly string[], partial = false, inventoryPaths: readonly string[] = paths) {
-    if (this.active || this.lifetime.signal.aborted) return
+    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
     const discovering = scope === 'quick' || scope === 'full' || scope === 'combined'
     const workspace = scope === 'all' || discovering || scope === 'duplicates'
     let targets = workspace ? [] : [...new Set(paths)]
@@ -351,6 +352,66 @@ export class UsageService {
     if (changed) this.persist()
   }
 
+  async previewMigration() {
+    if (this.active || this.snapshot.migration || this.lifetime.signal.aborted) return
+    const task = this.migrating = new AbortController()
+    const progress = (message: string) => {
+      if (!task.signal.aborted) this.update({ migration: { phase: 'preview', message } })
+    }
+    progress('读取根目录…')
+    try {
+      await this.restored
+      task.signal.throwIfAborted()
+      const review = await previewMigration(task.signal, progress)
+      if (!task.signal.aborted) this.update({ migration: { phase: 'review', review } })
+    } catch (error) {
+      if (!task.signal.aborted) this.update({ migration: {
+        phase: 'error', message: error instanceof Error && error.message || '无法确认迁移范围',
+      } })
+    }
+  }
+
+  async migrate(review: Review, selected: ReadonlySet<string>) {
+    const current = this.snapshot.migration
+    if (current?.phase !== 'review' || current.review !== review || !this.migrating || this.lifetime.signal.aborted) return
+    const { signal } = this.migrating
+    const progress = (message: string) => {
+      if (!signal.aborted) this.update({ migration: { phase: 'running', message, review, stopping: false } })
+    }
+    progress('准备迁移…')
+    const report = await executeMigration(review, selected, signal, progress, this.lifetime.signal)
+    if (this.lifetime.signal.aborted) return
+    if (report.touched.size) this.invalidate(report.touched)
+    this.update({ migration: { phase: 'report', review, report } })
+  }
+
+  private invalidate(paths: Set<string>) {
+    const latest = new Map(this.snapshot.latest)
+    const previous = new Map(this.snapshot.previous)
+    const availability = new Map(this.snapshot.availability)
+    for (const path of paths) {
+      latest.delete(path)
+      previous.delete(path)
+      availability.delete(path)
+      this.saved.delete(path)
+      this.seen.delete(path)
+      this.checked.delete(path)
+    }
+    this.update({ latest, previous, availability, duplicates: undefined, discovery: undefined,
+      status: 'idle', scope: undefined, paths: [], issues: [], time: undefined, revision: (this.snapshot.revision ?? 0) + 1 })
+    this.persist()
+  }
+
+  closeMigration = () => {
+    this.migrating?.abort()
+    const migration = this.snapshot.migration
+    if (migration?.phase === 'running') this.update({ migration: { ...migration, stopping: true } })
+    else {
+      this.migrating = undefined
+      this.update({ migration: undefined })
+    }
+  }
+
   cancel = () => {
     if (!this.active || this.active.signal.aborted) return
     this.active.abort()
@@ -359,6 +420,7 @@ export class UsageService {
 
   dispose() {
     this.lifetime.abort()
+    this.migrating?.abort()
     this.active?.abort()
     this.active = undefined
     this.arrivals.clear()

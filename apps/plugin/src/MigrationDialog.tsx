@@ -1,0 +1,102 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import { ProgressPanel } from './Lookup'
+import { bytes } from './format'
+import { defaults, eligible, selection } from './migrationRules'
+import type { Report, Review } from './migration'
+import type { Migration, UsageService } from './usage'
+
+function Backup({ review }: { review: Review }) {
+  return <div className="backup">
+    <strong>原件和恢复清单仅在本地备份，占用额外空间，不参与思源内置同步。</strong>
+    <p>备份保存在运行思源内核的设备上。新路径、引用改动和原路径移除会随工作空间同步。</p>
+    <code>{review.workspace.replaceAll('\\', '/').replace(/\/$/, '') + review.backup}/</code>
+  </div>
+}
+
+function Choose({ review, usage }: { review: Review; usage: UsageService }) {
+  const [selected, select] = useState(() => defaults(review.rows))
+  const { files, size } = selection(review.rows, selected)
+  function change(path: string, checked: boolean) {
+    const next = new Set(selected)
+    if (checked) next.add(path)
+    else next.delete(path)
+    select(next)
+  }
+  return <>
+    <div className="migration-notice">
+      按思源 ID 日期整理 data/assets 根目录，保留原文件名。不受筛选影响，子目录内的文件保持原位。
+      <p>核对普通笔记本（含已关闭）的正文、题头图和数据库。{review.excluded.length > 0 && '未检查的加密笔记本：' + review.excluded.join('、')}</p>
+      <p>加密笔记、外部软件或附件内部可能仍使用旧路径。迁移后这些链接可能失效，零引用文件请逐项确认。</p>
+    </div>
+    <div className="migration-actions">
+      <strong>共 {review.rows.length} 项 · 跳过 {review.rows.filter(row => !eligible(row)).length} 项</strong>
+      <button onClick={() => select(defaults(review.rows))}>只选有引用的文件</button>
+      <button onClick={() => select(new Set())}>清空选择</button>
+    </div>
+    <div className="migration-list">
+      {!review.rows.length && <p>根目录没有文件</p>}
+      {review.rows.map((row, index) => <label key={index}>
+        <input type="checkbox" disabled={!eligible(row)} checked={eligible(row) && selected.has(row.path)}
+          onChange={e => change(row.path, e.target.checked)} />
+        <div><bdi>{row.path.slice(7)}</bdi>{row.target && <small>→ {row.target}</small>}
+          {row.reason && <small>跳过 · {row.target ? row.reason.replace(' /data/' + row.target, '') : row.reason}</small>}</div>
+        <small>{row.count != null ? row.count + ' 处引用' : '—'}</small>
+      </label>)}
+    </div>
+    <Backup review={review} />
+    <p>请先保存文档，迁移期间避免编辑和同步。中断可能留下副本或部分改写，无法自动回滚。</p>
+    <div className="migration-actions">
+      <strong title={size + ' B'}>已选 {files.length} 项 · 额外约 {bytes(size)}，另需清单及历史空间</strong>
+      <button onClick={usage.closeMigration}>取消</button>
+      <button className="confirm" disabled={!files.length} onClick={() => void usage.migrate(review, selected)}>确认迁移</button>
+    </div>
+  </>
+}
+
+function Results({ review, report }: { review: Review; report: Report }) {
+  const done = report.rows.filter(row => row.status === 'done').length
+  const targets = new Map(review.rows.map(row => [row.path, row.target]))
+  return <>
+    <strong>已迁移 {done} / {report.rows.length} 项</strong>
+    {report.issue && <p role="alert">{report.issue}</p>}
+    {done < report.rows.length && <p>未完成的操作可能留下暂存文件、目标副本或部分改写。请对照恢复清单和实际文件检查。</p>}
+    <div className="migration-list">
+      {report.rows.map(row => <div key={row.path}>
+        <div><bdi>{row.path}</bdi><small>→ {targets.get(row.path)}</small>
+          {row.status !== 'done' && <small>暂存路径 {review.backup}/stage/{row.path.slice(7)}</small>}
+          <small>{row.status === 'done' ? '' : row.status === 'stopped' ? '停止 · ' : '未完成 · '}{row.reason}</small>
+        </div>
+      </div>)}
+    </div>
+    <Backup review={review} />
+    {report.historyPath && <p>思源历史记录 {report.historyPath}</p>}
+  </>
+}
+
+export function MigrationDialog({ state, usage }: { state: Migration; usage: UsageService }) {
+  const panel = useRef<HTMLDivElement>(null)
+  const running = state.phase === 'running'
+  useLayoutEffect(() => { panel.current?.focus() }, [state.phase])
+  return <div className="migration-layer">
+    <div className="popup migration" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="迁移旧附件"
+      onKeyDown={event => {
+        if (!running && event.key === 'Escape') usage.closeMigration()
+      }}>
+      <header>迁移旧附件{!running && <button aria-label="关闭迁移" onClick={usage.closeMigration}><X /></button>}</header>
+      {state.phase === 'review' && <Choose review={state.review} usage={usage} />}
+      {state.phase === 'error' && <p role="alert">{state.message}</p>}
+      {state.phase === 'report' && <Results review={state.review} report={state.report} />}
+      {(running || state.phase === 'preview') && <ProgressPanel active>
+        <span>{running && state.stopping ? '正在停止，等待已提交的操作返回…' : state.message}</span>
+        <button disabled={running && state.stopping} onClick={usage.closeMigration}>
+          {running ? '停止迁移' : '取消预览'}
+        </button>
+      </ProgressPanel>}
+      {running && <><p>请勿编辑或同步。停止不会撤销已提交的操作。</p><Backup review={state.review} /></>}
+      {(state.phase === 'report' || state.phase === 'error') && <div className="migration-actions">
+        <button onClick={usage.closeMigration}>关闭</button>
+      </div>}
+    </div>
+  </div>
+}

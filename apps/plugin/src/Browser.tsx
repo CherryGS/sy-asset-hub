@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Copy, FileQuestionMark, Files, FileText, FileWarning, Folder, FolderInput, Folders, Link2, List, PanelRight, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { showMessage, type App } from 'siyuan'
 import { filterRanges, groups, noFilters as noFileFilters, results, retainSelection, units, type Asset, type Filters as FileFilters, type Mode, type SortKey } from './assets'
 import { useWorkspace } from './useWorkspace'
@@ -7,6 +7,7 @@ import { checkRequested, type Inbox, type Reveal } from './editor'
 import { expandTarget, revealConditions } from './reveal'
 import type { SizeQueue } from './sizes'
 import { VirtualRows } from './VirtualRows'
+import { MigrationDialog } from './MigrationDialog'
 import type { Row } from './rows'
 import { openFile, openLocation } from './navigation'
 import { CheckMenu, CheckProgress, CheckSummary, DuplicateSummary } from './Lookup'
@@ -51,6 +52,13 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   const { assets, hints, sizes, measured, complete, settled, message, indexMessage, loading, waiting, reload, databases, partial, indexedAt,
     reveal, setReveal } = useWorkspace(inbox, usage)
   const state = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
+  const revision = useRef(state.revision)
+  useLayoutEffect(() => {
+    if (state.revision !== revision.current) {
+      revision.current = state.revision
+      reload()
+    }
+  }, [state.revision, reload])
   useEffect(() => {
     const request = new AbortController()
     void usage.refreshNotebooks(request.signal)
@@ -391,7 +399,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
   const comparing = busy && state.scope === 'duplicates'
   const references = inspected ? [inspected] : selected
   return <main ref={root} aria-label={title} onPointerDownCapture={stopReveal} onWheelCapture={stopReveal} onKeyDownCapture={stopReveal}>
-    <nav>
+    <nav inert={!!state.migration}>
       {modes.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label}
         aria-pressed={mode === value} onClick={() => setMode(value)}><Icon /><span>{label}</span></button>)}
       <div className="search"><Search /><input type="text" aria-label="搜索文件或文档" placeholder="搜索文件或文档" value={search}
@@ -404,9 +412,11 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
       <button title="刷新文件和索引，不执行完整查询" aria-label="刷新" onClick={() => { apply(state); reload() }}><RefreshCw /></button>
       <button className="query-toggle" title="检查引用、缺失和重复文件" aria-label="检查" aria-expanded={popup?.kind === 'check'}
         onClick={() => setPopup(popup?.kind === 'check' ? undefined : { kind: 'check' })}><Link2 /><span>检查</span></button>
+      <button title="迁移旧附件" aria-label="迁移旧附件" disabled={busy}
+        onClick={() => { dismiss(); void usage.previewMigration() }}><FolderInput /><span>迁移旧附件</span></button>
       <button title="引用线索" aria-label="引用线索" aria-pressed={showPane} onClick={() => togglePane(!showPane)}><PanelRight /></button>
     </nav>
-    <div className="body">
+    <div className="body" inert={!!state.migration}>
       <div className="table">
         <div className="grid-row headings">
           {columns.map(([key, label]) => <button key={key}
@@ -439,7 +449,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
         status={indexMessage} width={narrow ? overlayWidth ?? pane.width : pane.width}
         resize={resize} close={() => togglePane(false)} />}
     </div>
-    <footer><span>{(loading || pendingSizes) && '暂列 '}{view
+    <footer inert={!!state.migration}><span>{(loading || pendingSizes) && '暂列 '}{view
       ? '命中 ' + view.paths.size + ' 个 · 共显示 ' + (view.paths.size + view.context.size) + ' 份'
       : files.length + ' 个文件'}{selected.length > 0 && ' · 已选 ' + selected.length}{total && ' · ' + total}</span>
       {scan && !complete && !!assets.length && <span role="status">正在读取文件大小 {measured}/{assets.length}
@@ -458,6 +468,7 @@ export function Browser({ app, title, usage, inbox }: { app: App; title: string;
             ? undefined : { kind: state.scope === 'duplicates' ? 'duplicates' : 'summary' })}>{summary}</button>
           : <span>{indexMessage || (state.memoryOnly ? '查询记录仅在内存中保留' : state.latest.size ? '已载入历史记录' : '索引及数据库线索 · 尚未完整查询')}</span>}
     </footer>
+    {state.migration && <MigrationDialog state={state.migration} usage={usage} />}
     {popup?.kind === 'check' && <CheckMenu state={state} current={currentFile} size={selected.length} total={choices.length}
       partial={partial} start={start} cancel={usage.cancel} />}
     {popup?.kind === 'summary' && <CheckSummary state={state} close={dismiss} />}

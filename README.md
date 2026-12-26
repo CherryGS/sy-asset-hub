@@ -14,6 +14,16 @@ A zero count only describes direct references in the checked sources. SiYuan may
 
 On SiYuan 3.9.1, eligible new editor uploads are organized under `assets/YYYY/MM/DD/`. SiYuan can reuse existing files. When automatic placement is unavailable, the native upload continues.
 
+## Migrate existing attachments
+
+Migration currently supports SiYuan 3.9.1. Open **迁移旧附件** in the toolbar to preview the entire `data/assets/` root, regardless of list filters. Migration preserves filenames and uses the date in the trailing SiYuan ID. It leaves files in subdirectories alone and explains skips such as invalid dates, destination conflicts, incomplete checks and associated OCR or annotation data.
+
+Finish syncing, pause editing and synchronization on other devices, and check available disk space before confirming. Encrypted notebooks, external software and links inside attachments may still depend on the old paths. Files with zero confirmed references require individual opt-in.
+
+Migration rewrites references. Once verified, originals move to `asset-hub-backups/` at the workspace root alongside a recovery manifest. **Backups stay on the device running the kernel, outside SiYuan’s built-in sync, and require roughly one additional copy of the selected files.** New paths, reference updates and removal of old paths participate in normal sync. After an interruption, inspect the manifest, both paths and SiYuan history. Copying an original back alone does not restore its references.
+
+Each run has a separate directory. See `manifest.json` for planned paths, `progress/` for execution records and `originals/` for backed-up files. Stopping can leave copies under `stage/` or in dated folders. Check which paths are in use before handling those copies.
+
 ## Local installation
 
 Extract `package.zip` into `data/plugins/sy-asset-hub/` under the workspace. Check that `plugin.json` and `index.js` are directly inside that directory. Reload SiYuan and enable Asset Hub in plugin settings. The plugin targets the desktop app and desktop web interface.

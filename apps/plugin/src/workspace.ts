@@ -1,7 +1,9 @@
 import type { APIPOSTRoutes } from 'siyuan'
+import type { Notebook } from './usage'
 import { safeSegment, type FileInfo, type Hint, type Asset, type Database, type BlockLocation } from './assets'
 
 type Route = '/api/asset/getMissingAssets' | '/api/file/readDir' | '/api/asset/statAsset' | '/api/query/sql' | '/api/av/getAttributeView'
+  | '/api/asset/findAssetReferences' | '/api/file/workspaceCopyFiles' | '/api/file/renameFile'
   | '/api/asset/resolveAssetPath' | '/api/system/getWorkspaceInfo'
   | '/api/notebook/openNotebook' | '/api/block/getBlockInfo' | '/api/notebook/lsNotebooks'
 
@@ -17,6 +19,20 @@ export async function post<P extends Route>(route: P, data: APIPOSTRoutes[P]['re
 
 export function openNotebook(notebook: string, signal: AbortSignal) {
   return post('/api/notebook/openNotebook', { notebook }, signal)
+}
+
+export async function readNotebooks(signal: AbortSignal) {
+  const data = await post('/api/notebook/lsNotebooks', {}, signal)
+  if (!Array.isArray(data?.notebooks)) throw new Error()
+  const books = new Map<string, Notebook>()
+  for (const book of data.notebooks) {
+    if (!book) throw new Error()
+    const { id, name, closed, encrypted } = book
+    if (!id || typeof id !== 'string' || typeof name !== 'string' || books.has(id)
+      || typeof closed !== 'boolean' || typeof encrypted !== 'boolean') throw new Error()
+    books.set(id, { id, name, closed, encrypted })
+  }
+  return books
 }
 
 export async function locateBlock(id: string, notebook: string, signal: AbortSignal) {

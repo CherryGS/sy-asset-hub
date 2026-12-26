@@ -59,7 +59,7 @@ async function* chunks(file: Candidate, open: Open, stat: Stat, signal: AbortSig
   }
 }
 
-async function equal(a: Candidate, b: Candidate, open: Open, stat: Stat, signal: AbortSignal) {
+export async function equal(a: Candidate, b: Candidate, open: Open, stat: Stat, signal: AbortSignal) {
   const left = chunks(a, open, stat, signal), right = chunks(b, open, stat, signal)
   try {
     let x = (await left.next()).value, y = (await right.next()).value

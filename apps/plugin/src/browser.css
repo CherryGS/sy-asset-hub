@@ -249,6 +249,61 @@ footer .result-summary, .reapply { color: var(--primary); white-space: normal; t
   overflow-wrap: anywhere;
 }
 .popup header { margin: -8px -8px 10px; padding-left: 8px; }
+.migration-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+.migration {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(710px, 96cqw);
+  padding: 16px;
+  outline: none;
+}
+.migration header { justify-content: space-between; font-size: 15px; margin-bottom: 0; }
+.migration p { margin: 3px 0 0; }
+.migration .backup { padding-top: 9px; border-top: 1px solid var(--border); }
+.migration code, .migration-list { user-select: text; }
+.migration code { display: block; margin-top: 3px; font-size: 12px; }
+.migration-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 4px;
+}
+.migration-actions strong { margin-right: auto; }
+.migration-actions .confirm { background: var(--primary); color: var(--primary-foreground); padding-inline: 12px; }
+.migration-actions .confirm:hover { opacity: .85; }
+.migration-actions .confirm:disabled { opacity: .5; }
+.migration-list { overflow: auto; min-height: 90px; overscroll-behavior: contain; }
+.migration-list > * {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  gap: 10px;
+  padding: 7px 5px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 53px;
+}
+.migration-list > label:has(:enabled) { cursor: pointer; }
+.migration-list > label:has(:enabled):hover { background: var(--secondary); }
+.migration-list input { flex: none; accent-color: var(--primary); }
+.migration-list input:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px; }
+.migration-list > * > div { flex: 1; white-space: pre-wrap; }
+.migration-list small { display: block; }
+.migration-list > * > small { flex: none; }
+.migration .check-progress { margin: 0; }
+.migration .check-progress button { margin-left: auto; }
+.migration .check-progress:popover-open { box-shadow: 0 2px 10px rgb(0 0 0 / 16%); }
+.migration [role=alert] { color: var(--destructive); }
 .check-menu { right: 10px; top: 41px; padding: 5px; width: 272px; max-height: calc(100% - 48px); }
 .check-menu > small { display: block; padding: 6px 9px 3px; color: var(--muted-foreground); }
 .check-menu > button + small { margin-top: 4px; border-top: 1px solid var(--border); }

@@ -30,14 +30,13 @@ function progressText({ progress, scope, status }: UsageSnapshot) {
   return scopeNames[scope] + ' · 核对引用' + (scope === 'current' ? '' : '（' + count + ' 个文件）')
 }
 
-export function CheckProgress({ state, cancel }: StatusProps) {
-  const stopping = state.status === 'canceling'
+export function ProgressPanel({ active, children }: { active: boolean; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const node = panel.current
-    const footer = node?.closest('footer')
-    if (!node?.showPopover || !footer || state.progress?.phase !== 'lookup') return
-    // SiYuan displays a blocking progress scrim during findAssetReferences.
+    const anchor = node?.closest('footer, .migration-layer')
+    if (!node?.showPopover || !anchor || !active) return
+    // SiYuan displays a blocking progress scrim during scans and reference rewrites.
     // Keep only our own cancel control reachable without modifying host dialogs.
     const doc = node.ownerDocument
     const view = doc.defaultView!
@@ -49,7 +48,7 @@ export function CheckProgress({ state, cancel }: StatusProps) {
       node.style.removeProperty('bottom')
     }
     const sync = () => {
-      const rect = footer.getBoundingClientRect()
+      const rect = anchor.getBoundingClientRect()
       if (!rect.width || !rect.height || !doc.querySelector('#progress .b3-dialog__scrim--progress')) return reset()
       node.style.right = Math.max(6, view.innerWidth - rect.right + 6) + 'px'
       node.style.bottom = Math.max(6, view.innerHeight - rect.bottom) + 'px'
@@ -61,20 +60,27 @@ export function CheckProgress({ state, cancel }: StatusProps) {
     const dialogs = new MutationObserver(sync)
     const bounds = new ResizeObserver(sync)
     dialogs.observe(doc.body, { childList: true })
-    bounds.observe(footer)
+    bounds.observe(anchor)
     sync()
     return () => {
       dialogs.disconnect()
       bounds.disconnect()
       reset()
     }
-  }, [state.progress?.phase])
+  }, [active])
   return <div ref={panel} className="check-progress" role="status">
     <LoaderCircle />
+    {children}
+  </div>
+}
+
+export function CheckProgress({ state, cancel }: StatusProps) {
+  const stopping = state.status === 'canceling'
+  return <ProgressPanel active={state.progress?.phase === 'lookup'}>
     <span>{progressText(state)}</span>
     {state.progress && <Elapsed started={state.progress.started} />}
     <button disabled={stopping} onClick={cancel}>取消</button>
-  </div>
+  </ProgressPanel>
 }
 
 export function CheckMenu({ state, current, size, total, partial, start, cancel }: StatusProps & {
