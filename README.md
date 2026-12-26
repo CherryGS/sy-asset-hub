@@ -1,5 +1,9 @@
 # Asset Hub for SiYuan
 
+> **Enabling Asset Hub changes where new attachments are saved, even when its tab is closed.**
+>
+> In SiYuan 3.9.1, Asset Hub tries to save files you paste, drop or select in the editor under `data/assets/YYYY/MM/` for the current month, for example `data/assets/2026/12/`. If this is unavailable, SiYuan uploads the files as usual. Existing attachments stay in place, including files that SiYuan reuses.
+
 [简体中文](README_zh_CN.md)
 
 Use a dedicated SiYuan tab to browse attachments, find their references, check for missing or duplicate files, and organize older files by month. Asset Hub covers the workspace’s `data/assets/` folder and its subfolders. Notebook-local assets and external links are outside its scope.
