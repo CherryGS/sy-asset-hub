@@ -166,10 +166,6 @@ Double-clicking a file without a preview tries to open it in SiYuan, then shows 
 
 Keep SiYuan’s internal files, including `assets/ocr-texts.json` for OCR results and `assets/android-notification-texts.txt` for Android keep-alive notifications.
 
-### Can I use Asset Hub with TickT Toolkits?
-
-If you also use TickT Toolkits, disable its corresponding night image filter or AVIF feature to avoid processing images twice. The plugins store preferences independently.
-
 ### When does Asset Hub read local files directly?
 
 On Windows desktop 3.9.1, Asset Hub reads local directories and files directly when it can verify that the workspace is local. Otherwise it uses the SiYuan API.

@@ -166,10 +166,6 @@
 
 请保留思源内部文件，包括保存图片识别结果的 `assets/ocr-texts.json` 和设置 Android 保活通知的 `assets/android-notification-texts.txt`。
 
-### 能和 TickT Toolkits 一起使用吗？
-
-如果同时使用 TickT Toolkits，请关闭其中对应的夜间图片滤镜或 AVIF 功能，避免重复处理。两个插件分别保存偏好。
-
 ### 插件何时直接读取本地文件？
 
 在 Windows 桌面端 3.9.1 上，确认工作空间位于本机后，插件会直接读取本地目录和文件以加快检查。无法确认时使用思源接口。
